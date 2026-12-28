@@ -1,0 +1,102 @@
+# Archive.org items used to grow the compatibility corpus beyond tests/games.
+# Rebuild with:
+#   python3 tools/fetch_corpus.py --items-file tools/corpus_items.txt
+# The fetch is resumable: suites already in the cache are skipped by SHA-256,
+# and the cache is never committed (see docs/CORPUS.md).
+
+# --- multi-game collections -------------------------------------------------
+my-top-95-mobile-java-games
+j2me_game_collection_vol1
+j2me_20230404_202304
+j2me_megaman
+sonic-the-hedgehog-part-one-6280
+SolaRola2007Archive
+
+# --- individual retail / 3D titles ------------------------------------------
+j2me-game-tomb-raider-legend-3d
+electronicarts_tombraiderunderworld_de_en_es_fr_it_Nokia_5530_v1_8_8
+j2me-game-prince-of-persia-las-arenas-olvidadas
+j2me-game-prince-of-persia-two-thrones
+j2me-game-real-football-2007-3d
+j2me-game-real-football-2010
+j2me-game-real-football-2012
+j2me-game-world-rally-championship-3d
+j2me-game-ko-fighters
+j2me-game-soul-calibur-mobile
+j2me-game-the-amazing-spider-man-2
+j2me-game-immortals
+j2me-game-little-big-city-2
+j2me-game-ice-age-scrat-venturas
+j2me-game-worms
+j2me-game-glu-lemmingstribes
+j2me-game-guitar-hero-5
+j2me-game-monopolytycoon
+j2me-game-platinummahjong
+j2me-game-block-breaker-3-unlimited
+j2me-game-megaman-vxxx
+j2me-game-arkanoid-3000-x
+j2me-game-sonic-the-hedgehog
+j2me-game-sonic-advance
+j2me-game-top-trumps-007-the-best-of-bond
+j2me-game-treasuresofmontezuma2
+j2me-game-underworld
+j2me-game-gogamz-star-wars-jedi-mind-tricks
+j2me-game-championship-racing-2012
+j2me-game-championship-racing-2010
+j2me-game-ducati-3d-extreme-6230i
+j2me-game-gogamz-golf-superstars
+j2me-game-gogamz-hamster-homie
+j2me-game-road-raider
+j2me-game-devilsanddemonsk
+3d-attack-chopper-2-j2me-1-01
+3-d-pool
+dig-dug-240x400
+uno-gameloft-j2me-lol
+fifa-23-java
+taiko-no-tatsujin-j2me
+nokia-solitare-128x-160
+wizardry_202208
+PixelineZooJ2ME
+j2me-game-yetisports-part-2
+j2me-game-zed-grease-nokia
+gumballjttm
+istan-bul-j2me
+
+# Round 174 additions: a 17-build Transformers item plus a batch of single-title
+# archive.org items (one retail JAR each) and two larger collections.
+transformers-bayverse-j2me
+pac-man-j-2-me-stuff
+preservation-page-for-nokia-asha-302-java-phone_202503
+j2me-game-doom-rpg
+j2me-game-fifa2007-3d
+j2me-game-real-football-2014
+j2me-game-asbr-127
+j2me-game-sc-double-agent
+j2me-game-brothers-in-arms-art-of-war
+j2me-game-king-kong
+j2me-game-batmanbegins
+j2me-game-ice-age-village
+j2me-game-predators-depredadores
+j2me-game-prison-break
+j2me-game-kingdoms-lords
+j2me-game-tna-impact
+j2me-game-thq-ridgeracerdrift
+j2me-game-gogamz-wordcrafter
+j2me-game-tikitowers2-monkeyrepublic
+j2me-game-uno-spin
+j2me-game-katamarimobile
+j2me-game-platinumsudoku
+j2me-game-f-katamarimobile
+j2me-game-luxor
+j2me-game-annocreateanewworld
+j2me-game-digital-chocolate-party-night-casanova
+j2me-game-chucknorris
+j2me-game-tetrisrevolution
+sony-ericsson-k-7-and-k-8
+# single-item retail/3D titles added in round 246 (each item holds one jar)
+medal-of-honor-j2me
+tank-raid-v-1-0-0-n-70-ru
+fmx-33-d-se-k-800-en-fr-it-de-es-gen-0-8-3
+4-wheel-x-3-d-nokia-6280-en-fr-it-de-es-gen-0-5-15
+mdoom
+spyro-mobile-games-espc
