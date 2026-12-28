@@ -1,0 +1,64 @@
+name: Build NANO J2ME ARM64
+on:
+  workflow_call:
+    inputs:
+      source_ref:
+        required: false
+        type: string
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - 'upstream-patched/**'
+      - 'nano-v0.1/**'
+  pull_request:
+    paths:
+      - 'upstream-patched/**'
+      - 'nano-v0.1/**'
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.source_ref || github.sha }}
+      - name: Fetch Zig 0.15.2
+        run: |
+          set -euxo pipefail
+          python3 - <<'PY'
+          import hashlib, json, urllib.request, pathlib, os
+          info=json.load(urllib.request.urlopen("https://ziglang.org/download/index.json"))["0.15.2"]["x86_64-linux"]
+          data=urllib.request.urlopen(info["tarball"]).read()
+          assert hashlib.sha256(data).hexdigest()==info["shasum"]
+          pathlib.Path(os.environ["RUNNER_TEMP"],"zig.tar.xz").write_bytes(data)
+          PY
+          mkdir "$RUNNER_TEMP/zig-tool"
+          tar -xJf "$RUNNER_TEMP/zig.tar.xz" --strip-components=1 -C "$RUNNER_TEMP/zig-tool"
+          echo "$RUNNER_TEMP/zig-tool" >> "$GITHUB_PATH"
+      - name: Verify actual compiled menu navigation
+        run: |
+          gcc -std=c99 -I upstream-patched/src/port/libretro nano-v0.1/adapter/test_menu.c -o /tmp/br-menu-test
+          /tmp/br-menu-test
+      - name: Cross-compile source from this repository
+        run: |
+          set -euxo pipefail
+          cd upstream-patched
+          NJ_ZIG_GLIBC=2.17 bash tools/build_libretro_cores.sh linux-aarch64 --jobs 4
+      - name: Assemble and inspect isolated binary packages
+        run: |
+          set -euxo pipefail
+          python3 nano-v0.1/build_package.py upstream-patched
+          readelf -h nano-v0.1/tf-overlay/Apps/BRICK-PRO-NANO-J2ME/nano_j2me_brick_libretro.so
+          readelf --version-info nano-v0.1/tf-overlay/Apps/BRICK-PRO-NANO-J2ME/nano_j2me_brick_libretro.so
+          unzip -tq BRICK-PRO-NANO-J2ME-v0.1.1.zip
+          unzip -tq BRICK-PRO-NANO-J2ME-v0.1.1-update.zip
+      - uses: actions/upload-artifact@v4
+        with:
+          name: BRICK-PRO-NANO-J2ME-v0.1.1
+          path: |
+            BRICK-PRO-NANO-J2ME-v0.1.1.zip
+            BRICK-PRO-NANO-J2ME-v0.1.1-update.zip
+          if-no-files-found: error

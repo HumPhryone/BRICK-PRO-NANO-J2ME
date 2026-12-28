@@ -1,0 +1,9 @@
+**/build/
+**/__pycache__/
+*.so
+*.zip
+*.jar
+*.o
+*.a
+/nano-v0.1/tf-overlay/Apps/BRICK-PRO-NANO-J2ME/licenses/
+/nano-v0.1/tf-overlay/Apps/BRICK-PRO-NANO-J2ME/README.zh-CN.md
