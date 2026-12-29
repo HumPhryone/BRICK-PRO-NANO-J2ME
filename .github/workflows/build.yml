@@ -42,6 +42,8 @@ jobs:
           gcc -std=c99 -I upstream-patched/src/port/libretro nano-v0.1/adapter/test_menu.c -o /tmp/br-menu-test
           test_dir=$(mktemp -d)
           /tmp/br-menu-test "$test_dir"
+          gcc -std=c99 -Wall -Wextra nano-v0.1/adapter/test_rms_import.c -o /tmp/br-rms-import-test
+          /tmp/br-rms-import-test "$(mktemp -d)"
       - name: Fetch Zig 0.15.2
         run: |
           set -euxo pipefail
@@ -67,11 +69,30 @@ jobs:
           readelf -h nano-v0.1/tf-overlay/Apps/BRICK-PRO-NANO-J2ME/nano_j2me_brick_libretro.so
           readelf --version-info nano-v0.1/tf-overlay/Apps/BRICK-PRO-NANO-J2ME/nano_j2me_brick_libretro.so
           unzip -tq "BRICK-PRO-NANO-J2ME-v$(cat VERSION)-FULL.zip"
+      - name: Package complete verification source (including generated font)
+        run: |
+          set -euxo pipefail
+          python3 - <<'PY'
+          import pathlib, subprocess, zipfile
+          version = pathlib.Path("VERSION").read_text().strip()
+          out = f"BRICK-PRO-NANO-J2ME-v{version}-source.zip"
+          files = subprocess.check_output(["git", "ls-files", "-z"]).split(b"\0")
+          with zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED, compresslevel=6) as z:
+              for raw in files:
+                  if raw:
+                      p = pathlib.Path(raw.decode("utf-8"))
+                      if p.is_file():
+                          z.write(p, p.as_posix())
+          with zipfile.ZipFile(out) as z:
+              assert z.testzip() is None
+              assert "upstream-patched/src/port/libretro/brick_rms_import.inc" in z.namelist()
+          PY
       - uses: actions/upload-artifact@v4
         with:
           name: NANO-full-${{ github.sha }}
           path: |
             BRICK-PRO-NANO-J2ME-v*-FULL.zip
+            BRICK-PRO-NANO-J2ME-v*-source.zip
             upstream-patched/src/port/libretro/brick_font.h
           if-no-files-found: error
   publish:
@@ -135,3 +156,4 @@ jobs:
           printf '```\n' >> "$RUNNER_TEMP/release-notes.md"
           gh release create "$tag" --repo "$GITHUB_REPOSITORY" --target "$(git -C "$GITHUB_WORKSPACE" rev-parse HEAD)" --title "BRICK-PRO-NANO-J2ME $tag (测试版)" --prerelease --latest=false --notes-file "$RUNNER_TEMP/release-notes.md" "BRICK-PRO-NANO-J2ME-$tag-FULL.zip" "BRICK-PRO-NANO-J2ME-$tag-source.zip"
           gh release view "$tag" --repo "$GITHUB_REPOSITORY" --json url,tagName,assets
+
