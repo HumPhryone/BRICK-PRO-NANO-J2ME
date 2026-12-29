@@ -2,20 +2,20 @@
 
 基于 [nano_j2me v0.6.4](https://github.com/lucinhu/nano_j2me/tree/v0.6.4) 的 TrimUI BRICK PRO Java ME 模拟器适配项目。与 [BRICK-PRO-J2ME（FreeJ2ME-Plus）](https://github.com/HumPhryone/BRICK-PRO-J2ME) 独立维护。
 
-## v0.1.1 测试版
+## v0.1.2 测试版
 
 - 原厂游戏分类独立入口「JAVA游戏测试版」，与 FreeJ2ME 版共享 `Roms/JAVA`，不覆盖其程序或存档。
-- L2+R2 呼出中文分块暂停菜单；5 槽即时存档/读档。
+- L2+R2 呼出中文分块暂停菜单；5 槽即时存档/读档，原存档画面缩略图、保存日期与时间；覆盖已有存档需二次确认（默认是）。
 - 0.5x 至 3.0x 共 11 档倍速，方向键左右直接调整。
 - 独立数值修改器：搜索、筛选、修改、保存与恢复搜索记录。
 - 以 JAR SHA-256 隔离存档，避免中文文件名冲突。
 
 ## 下载安装
 
-[下载 v0.1.1（Release）](https://github.com/HumPhryone/BRICK-PRO-NANO-J2ME/releases/tag/v0.1.1)。
+[下载 v0.1.2（Release）](https://github.com/HumPhryone/BRICK-PRO-NANO-J2ME/releases/tag/v0.1.2)。
 
-- 完整包：`BRICK-PRO-NANO-J2ME-v0.1.1.zip`；解压到 TF 卡根目录。
-- 更新包：`BRICK-PRO-NANO-J2ME-v0.1.1-update.zip`；仅用于已经安装 NANO v0.1 的设备。
+- 完整包：`BRICK-PRO-NANO-J2ME-v0.1.2-FULL.zip`；退出游戏后直接解压到 TF 卡根目录，可全新安装或覆盖升级，不删除已有存档。
+- 源码包：`BRICK-PRO-NANO-J2ME-v0.1.2-source.zip`；只在电脑上解压。
 - Java 游戏 JAR 仍放在 `Roms/JAVA/`，安全弹出 TF 卡后，刷新游戏列表。
 - [详细中文安装说明](nano-v0.1/README.zh-CN.md)。
 
@@ -36,6 +36,6 @@
 
 ## 兼容性与限制
 
-实验版本；原 v0.1.1 已通过 ARM64/GLIBC 2.17、菜单导航和安装包路径检查，尚未全面真机验证。非 1x 暂时静音；FreeJ2ME 的存档和修改记录未验证兼容，不自动迁移。请备份游戏存档。仓库不包含游戏 ROM。
+实验版本；Release 构建须通过 ARM64/GLIBC 2.17、槽位预览与覆盖确认回归测试以及安装包路径检查，尚未全面真机验证。非 1x 暂时静音；FreeJ2ME 的存档和修改记录未验证兼容，不自动迁移。请备份游戏存档。仓库不包含游戏 ROM。
 
 上游 MIT 许可证及相关第三方许可证随源码保留。

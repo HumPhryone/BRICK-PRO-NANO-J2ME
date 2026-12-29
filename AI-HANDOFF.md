@@ -1,4 +1,4 @@
-# BRICK-PRO-NANO-J2ME v0.1.1 — AI 开发交接
+# BRICK-PRO-NANO-J2ME v0.1.2 — AI 开发交接
 
 ## 版本与运行边界
 
@@ -19,7 +19,7 @@
 | `nano-v0.1/adapter/test_menu.c` | Host 菜单导航测试（包含 main 的实际菜单源码） |
 | `nano-v0.1/adapter/generate_font.py` | Noto Sans SC 字形生成工具，保留 OFL 许可证 |
 | `nano-v0.1/adapter/patch_upstream.py` | 历史补丁，用于查阅初次适配实现 |
-| `nano-v0.1/build_package.py` | ARM64 ELF 检查及安装/更新包 |
+| `nano-v0.1/build_package.py` | ARM64 ELF 检查及完整安装包 |
 | `.github/workflows/build.yml` | main 源码构建和验证 |
 
 **唯一正式编译来源是 `upstream-patched/`。** `nano-v0.1/adapter/brick_menu.inc` 和 `brick_font.h` 仅保留作为历史适配参考。修改 UI 时请编辑实际编译源码，不要仅改历史副本；重新生成字形时同步更新实际编译的 header。不要对已适配源码重复运行 patch_upstream.py。
@@ -30,7 +30,8 @@
 
 ```sh
 gcc -std=c99 -I upstream-patched/src/port/libretro nano-v0.1/adapter/test_menu.c -o /tmp/br-menu-test
-/tmp/br-menu-test
+test_dir=$(mktemp -d)
+/tmp/br-menu-test "$test_dir"
 (cd upstream-patched && NJ_ZIG_GLIBC=2.17 bash tools/build_libretro_cores.sh linux-aarch64 --jobs 4)
 python3 nano-v0.1/build_package.py upstream-patched
 ```
@@ -39,4 +40,8 @@ GitHub Actions 使用相同流程直接编译当前 main 源码。构建后用 `
 
 ## 发布
 
-使用独立仓库 tag `v0.1.1`。首次迁移保持已有完整安装包和更新包的 SHA-256 不变；源码包由本仓库 tag 归档。后续开发请递增版本并更新包名、说明和 Release。用户应仍能同时运行旧 FreeJ2ME 版。
+当前版本由根目录 VERSION 指定。正式 Release 只上传完整安装包和源码包。
+
+新增槽位预览不改变 `slot-N.njs` 格式：读取 v2 NJLR header、校验边界与 JAR CRC，直接从原存档保存的 front framebuffer 缩小绘制，时间来自文件 mtime。已有槽位需要确认覆盖，默认是，A 按键边沿保证必须松开再按。缩略图只在菜单打开、切换槽位或保存完成时读取。真实读档仍由 VM loader 完整验证 CRC 和兼容性。
+
+字形生成脚本读取实际编译的 brick_menu.inc，写回同目录 brick_font.h；CI 使用 FreeJ2ME 仓库固定 commit 的 Noto Sans SC 文件并校验 SHA-256。参考 adapter 下的旧菜单与旧字体不是正式编译来源。

@@ -1,9 +1,18 @@
-/* BRICK-PRO-NANO-J2ME 0.1, MIT. Included by the software libretro port. */
+/* BRICK-PRO-NANO-J2ME 0.1.2, MIT. Included by the software libretro port. */
+#include <errno.h>
+#include <sys/stat.h>
+#include <time.h>
 #include "brick_font.h"
 #define BR_MAX 65536u
 #define BR_W 480
 #define BR_H 360
 #define BR_REQ 3
+#define BR_SLOT_COUNT 5
+#define BR_TH_W 144
+#define BR_TH_H 86
+/* Occupied includes corrupt/incompatible regular files: never overwrite silently. */
+enum { BR_SLOT_UNKNOWN=-1, BR_SLOT_EMPTY=0, BR_SLOT_USED=1 };
+typedef struct { int state; uint64_t size; char date[11], clock[9]; } br_slot_meta;
 enum { BR_FIND=1, BR_FILTER, BR_READ, BR_WRITE };
 enum { BR_HOME=0, BR_RESULTS=1, BR_NUMBER=2, BR_EDITOR=3 };
 typedef struct {
@@ -44,6 +53,9 @@ static int br_worker(nj_lr *s, nj_u1 *blob, nj_size size)
 static struct {
     int open, page, row, modrow, slot, speed, width, trusted, pending, cursor, neg;
     int selected, count, history_stage, history;
+    int confirm, confirm_yes, thumb_w, thumb_h;
+    br_slot_meta slots[BR_SLOT_COUNT];
+    uint32_t thumb[BR_TH_W*BR_TH_H];
     uint16_t prev;
     int32_t last, expected;
     uint32_t offsets[BR_MAX];
@@ -59,6 +71,81 @@ static int br_path(nj_lr *s,char *path,size_t n,const char *name){
     if(!dir||!*dir) dir=s->base_dir;
     k=snprintf(path,n,"%s/%s",dir,name);
     return k>0 && (size_t)k<n;
+}
+static int br_slot_path(nj_lr *s,int slot,char *path,size_t n){
+    char name[32];
+    if(slot<1||slot>BR_SLOT_COUNT)return 0;
+    snprintf(name,sizeof name,"slot-%d.njs",slot);
+    return br_path(s,path,n,name);
+}
+/* File mtime gives local device time for both old and new saves. No sidecars. */
+static void br_slot_stat(nj_lr *s,int slot,br_slot_meta *m){
+    char path[2200];struct stat st;struct tm *local=NULL;
+#if !defined(_WIN32)
+    struct tm local_value;
+#endif
+    memset(m,0,sizeof *m);m->state=BR_SLOT_UNKNOWN;
+    if(!br_slot_path(s,slot,path,sizeof path))return;
+    if(stat(path,&st)!=0){if(errno==ENOENT)m->state=BR_SLOT_EMPTY;return;}
+    if(!S_ISREG(st.st_mode))return;
+    m->state=BR_SLOT_USED;m->size=st.st_size>0?(uint64_t)st.st_size:0;
+    if(st.st_mtime>0){
+#if defined(_WIN32)
+        local=localtime(&st.st_mtime);
+#else
+        local=localtime_r(&st.st_mtime,&local_value);
+#endif
+    }
+    if(local){
+        if(!strftime(m->date,sizeof m->date,"%Y-%m-%d",local))m->date[0]=0;
+        if(!strftime(m->clock,sizeof m->clock,"%H:%M:%S",local))m->clock[0]=0;
+    }
+}
+/* v2 NJLR snapshot stores the exact complete rotated front framebuffer
+ * after its back buffer. Read only that bounded image, not the VM heap.
+ * Header checks are for preview safety; the existing loader verifies full CRC. */
+static void br_slot_preview(nj_lr *s){
+    br_slot_meta *m=&br.slots[br.slot-1];
+    char path[2200];nj_u1 h[LR_STATE_HEADER],*raw=NULL;
+    uint64_t pixels,offset;uint32_t total,vm;int w=s->out_w,hgt=s->out_h,tw,th,x,y;
+    FILE *f=NULL;
+    br.thumb_w=br.thumb_h=0;
+    if(m->state!=BR_SLOT_USED||m->size<LR_STATE_HEADER||
+       w<=0||hgt<=0||(s->bpp!=2&&s->bpp!=4))return;
+    pixels=(uint64_t)w*(uint64_t)hgt*(unsigned)s->bpp;
+    if(!pixels||pixels>16u*1024u*1024u||!br_slot_path(s,br.slot,path,sizeof path))return;
+    f=fopen(path,"rb");if(!f)return;
+    if(fread(h,1,sizeof h,f)!=sizeof h||
+       lr_state_u32(h)!=LR_STATE_MAGIC||lr_state_u32(h+4)!=LR_STATE_VERSION||
+       lr_state_u32(h+16)!=s->jar_crc||lr_state_u32(h+24)!=pixels||
+       lr_state_u32(h+28)!=(nj_u4)s->rotation)goto done;
+    total=lr_state_u32(h+8);vm=lr_state_u32(h+20);
+    if((uint64_t)total!=m->size||(uint64_t)total!=LR_STATE_HEADER+2u*pixels+(uint64_t)vm||
+       (s->state_bound&&total>s->state_bound))goto done;
+    offset=LR_STATE_HEADER+pixels; /* bounded above, fits long on 32-bit too */
+    raw=(nj_u1*)malloc((size_t)pixels);
+    if(!raw||fseek(f,(long)offset,SEEK_SET)!=0||fread(raw,1,(size_t)pixels,f)!=(size_t)pixels)goto done;
+    if((uint64_t)w*BR_TH_H>(uint64_t)hgt*BR_TH_W){tw=BR_TH_W;th=(int)((uint64_t)hgt*tw/w);}
+    else{th=BR_TH_H;tw=(int)((uint64_t)w*th/hgt);}
+    if(tw<1)tw=1;if(th<1)th=1;
+    for(y=0;y<th;y++)for(x=0;x<tw;x++){
+        size_t p=((size_t)((uint64_t)y*hgt/th)*w+(size_t)((uint64_t)x*w/tw))*s->bpp;
+        uint32_t rgb;
+        if(s->bpp==2){
+            unsigned v=(unsigned)raw[p]|((unsigned)raw[p+1]<<8);
+            unsigned r=(v>>11)&31,g=(v>>5)&63,b=v&31;
+            rgb=((r<<3|r>>2)<<16)|((g<<2|g>>4)<<8)|(b<<3|b>>2);
+        }else rgb=lr_state_u32(raw+p)&0xffffffu;
+        br.thumb[(size_t)y*BR_TH_W+x]=rgb;
+    }
+    br.thumb_w=tw;br.thumb_h=th;
+done:
+    free(raw);fclose(f);
+}
+/* Refresh only on opening, changing the selected slot, or completing a save. */
+static void br_refresh_slots(nj_lr *s){
+    int i;for(i=1;i<=BR_SLOT_COUNT;i++)br_slot_stat(s,i,&br.slots[i-1]);
+    br_slot_preview(s);
 }
 static int br_atomic(const char *path,const void *buf,size_t size){
     char tmp[2304]; FILE *f; int ok;
@@ -124,14 +211,13 @@ static void br_search(nj_lr *s,int filter,int32_t value){
     free(p);
 }
 static void br_state(nj_lr *s,int load){
-    char path[2200],name[32];nj_u1 *blob=NULL;nj_size n=0;int ok=0;FILE *f;
-    snprintf(name,sizeof name,"slot-%d.njs",br.slot);
-    if(!br_path(s,path,sizeof path,name)){br_notice("路径过长");return;}
+    char path[2200];nj_u1 *blob=NULL;nj_size n=0;int ok=0;FILE *f;
+    if(!br_slot_path(s,br.slot,path,sizeof path)){br_notice("路径过长");return;}
     if(s->external_io||!s->state_bound){br_notice("当前游戏不支持即时存档");return;}
     if(!load){
         if(lr_request_state(s,LR_REQ_SAVE,NULL,0,&blob,&n)==NJ_OK&&blob&&n<=s->state_bound)
             ok=br_atomic(path,blob,n);
-        free(blob);br_notice(ok?"即时存档成功":"即时存档失败");return;
+        free(blob);br_refresh_slots(s);br_notice(ok?"即时存档成功":"即时存档失败");return;
     }
     f=fopen(path,"rb");if(!f){br_notice("这个槽位没有存档");return;}
     if(fseek(f,0,SEEK_END)==0){
@@ -146,6 +232,16 @@ static void br_state(nj_lr *s,int load){
     if(ok){lr_publish_memory_maps(s);br.trusted=0;br.history=1;br.history_stage=0;
         br_notice("即时读档成功，候选需验证");}
     else br_notice("即时读档失败，原游戏保留");
+}
+/* An occupied regular file always requires a second A edge, even if its
+ * header/thumbnail is invalid. If we cannot determine occupancy, refuse. */
+static void br_save_action(nj_lr *s){
+    if(s->external_io||!s->state_bound){br_notice("当前游戏不支持即时存档");return;}
+    br_refresh_slots(s);
+    if(br.slots[br.slot-1].state==BR_SLOT_USED){
+        br.confirm=1;br.confirm_yes=1;br_notice("请确认覆盖");
+    }else if(br.slots[br.slot-1].state==BR_SLOT_EMPTY)br_state(s,0);
+    else br_notice("无法检查槽位");
 }
 static uint16_t br_buttons(nj_lr *s){
     unsigned i;uint16_t mask=0;
@@ -170,7 +266,7 @@ static void br_release_keys(nj_lr *s){
     }
     lr_mutex_unlock(&s->lock);
 }
-static void br_close(nj_lr *s){br.open=0;br.page=BR_HOME;br_geom(s,0);s->last_run_us=lr_real_us();}
+static void br_close(nj_lr *s){br.open=0;br.confirm=0;br.page=BR_HOME;br_geom(s,0);s->last_run_us=lr_real_us();}
 static void br_number(int op,int32_t val){
     uint32_t v=val<0?(uint32_t)(-(int64_t)val):(uint32_t)val;
     br.page=BR_NUMBER;br.pending=op;br.cursor=9;br.neg=val<0;
@@ -245,10 +341,42 @@ static void br_panel(nj_lr *s,int y,int h,const char *label){
     br_rect(s,10,y,3,h,0x3a6571);
     br_text(s,23,y+4,label,0x9cc5ce);
 }
+static void br_row_at(nj_lr *s,int x,int y,int w,const char *label,const char *value,int focus){
+    br_rect(s,x,y,w,30,focus?0x087c83:0x202f3c);
+    br_text(s,x+11,y+4,label,0xffffff);
+    if(value&&*value)br_right(s,x+w-13,y+4,value,focus?0xffffff:0xccebee);
+}
 static void br_row(nj_lr *s,int y,const char *label,const char *value,int focus){
-    br_rect(s,18,y,444,30,focus?0x087c83:0x202f3c);
-    br_text(s,29,y+4,label,0xffffff);
-    if(value&&*value)br_right(s,449,y+4,value,focus?0xffffff:0xccebee);
+    br_row_at(s,18,y,444,label,value,focus);
+}
+static void br_center(nj_lr *s,int x,int w,int y,const char *label,unsigned c){
+    br_text(s,x+(w-br_text_width(label))/2,y,label,c);
+}
+static void br_preview_panel(nj_lr *s){
+    br_slot_meta *m=&br.slots[br.slot-1];char line[32];int i,x,y;
+    snprintf(line,sizeof line,"槽位 %d",br.slot);
+    br_center(s,300,163,47,line,0x9cc5ce);
+    br_rect(s,303,70,158,90,0x0b141b);
+    if(br.thumb_w>0&&br.thumb_h>0){
+        int ox=303+(158-br.thumb_w)/2,oy=70+(90-br.thumb_h)/2;
+        for(y=0;y<br.thumb_h;y++)for(x=0;x<br.thumb_w;x++){
+            uint32_t c=br_color(s,br.thumb[(size_t)y*BR_TH_W+x]);
+            size_t p=(size_t)(oy+y)*BR_W+ox+x;
+            if(s->bpp==2)((uint16_t*)br_pixels)[p]=(uint16_t)c;else br_pixels[p]=c;
+        }
+    }else br_center(s,303,158,104,m->state==BR_SLOT_EMPTY?"空槽位":m->state==BR_SLOT_UNKNOWN?"无法读取":"无法预览",0x829ca8);
+    if(m->state==BR_SLOT_USED){
+        br_center(s,300,163,160,m->date[0]?m->date:"时间未知",0xe7f7f7);
+        if(m->clock[0])br_center(s,300,163,181,m->clock,0xccebee);
+    }else br_center(s,300,163,171,m->state==BR_SLOT_EMPTY?"未存档":"状态未知",0x829ca8);
+    /* Slot strip gives occupancy at a glance; active number matches both rows. */
+    for(i=0;i<BR_SLOT_COUNT;i++){
+        int sx=18+i*55,used=br.slots[i].state==BR_SLOT_USED;
+        char n[2]={(char)('1'+i),0};
+        br_rect(s,sx,173,50,26,i+1==br.slot?0x087c83:used?0x395563:0x23313d);
+        br_center(s,sx,50,174,n,used||i+1==br.slot?0xffffff:0x829ca8);
+        if(used)br_rect(s,sx+8,196,34,3,0x8cd2a8);
+    }
 }
 static void br_button(nj_lr *s,int x,int y,int w,const char *label,int focus,int danger){
     br_rect(s,x,y,w,32,focus?(danger?0x98474a:0x087c83):0x263643);
@@ -260,18 +388,19 @@ static void br_draw(nj_lr *s){
     br_rect(s,0,0,BR_W,BR_H,0x101923);
     br_rect(s,0,0,BR_W,36,0x203340);
     br_text(s,12,7,br.page==BR_HOME?"暂停菜单":br.page==BR_EDITOR?"数值修改器":br.page==BR_RESULTS?"搜索结果":"数值输入",0xffffff);
-    br_right(s,468,7,"0.1.1",0xaecbd1);
+    br_right(s,468,7,"0.1.2",0xaecbd1);
     if(br.page==BR_HOME){
-        br_panel(s,43,140,"游戏控制");
+        br_panel(s,43,162,"游戏控制");
         snprintf(line,sizeof line,"< 槽位 %d >",br.slot);
-        br_row(s,72,"即时存档",line,br.row==0);
-        br_row(s,107,"即时读档",line,br.row==1);
+        br_row_at(s,18,70,278,"即时存档",line,br.row==0);
+        br_row_at(s,18,103,278,"即时读档",line,br.row==1);
         snprintf(line,sizeof line,"< %u.%02ux >",br_speed()/100,br_speed()%100);
-        br_row(s,142,"游戏速度",line,br.row==2);
-        br_panel(s,193,65,"数值修改器");
+        br_row_at(s,18,136,278,"游戏速度",line,br.row==2);
+        br_preview_panel(s);
+        br_panel(s,211,54,"数值修改器");
         if(br.count)snprintf(line,sizeof line,"%d 个候选  >",br.count);
         else snprintf(line,sizeof line,">");
-        br_row(s,223,"进入修改器",line,br.row==3);
+        br_row(s,235,"进入修改器",line,br.row==3);
         br_button(s,10,269,224,"继续游戏",br.row==4,0);
         br_button(s,246,269,224,"退出游戏",br.row==5,1);
     }else if(br.page==BR_EDITOR){
@@ -305,8 +434,22 @@ static void br_draw(nj_lr *s){
         br_text(s,15,155,"左右选择位数，上下修改数字",0xffffff);
         br_text(s,15,187,"Y 正负  X 清零  A 确认",0xaecbd1);
     }
+    if(br.confirm){
+        br_slot_meta *m=&br.slots[br.slot-1];
+        br_rect(s,35,88,410,188,0x47616c);
+        br_rect(s,38,91,404,182,0x172630);
+        br_center(s,38,404,104,"覆盖存档？",0xffffff);
+        snprintf(line,sizeof line,"槽位 %d 已有存档",br.slot);
+        br_center(s,38,404,136,line,0xf4d58b);
+        if(m->date[0]&&m->clock[0])snprintf(line,sizeof line,"%s %s",m->date,m->clock);
+        else snprintf(line,sizeof line,"时间未知");
+        br_center(s,38,404,161,line,0xccebee);
+        br_button(s,58,206,174,"是",br.confirm_yes,1);
+        br_button(s,248,206,174,"否",!br.confirm_yes,0);
+        br_center(s,38,404,244,"A 确认  B 取消",0xaecbd1);
+    }
     br_text(s,12,315,br.status,0xf4d58b);
-    br_text(s,12,338,br.page==BR_RESULTS?"A 修改  B 返回  左右翻页":br.page==BR_HOME?"A 确认  B 继续  L2+R2 关闭":"A 确认  B 返回  L2+R2 关闭",0xaecbd1);
+    br_text(s,12,338,br.confirm?"A 确认  B 取消  L2+R2 关闭":br.page==BR_RESULTS?"A 修改  B 返回  左右翻页":br.page==BR_HOME?"A 确认  B 继续  L2+R2 关闭":"A 确认  B 返回  L2+R2 关闭",0xaecbd1);
     s->video_cb(br_pixels,BR_W,BR_H,(size_t)BR_W*s->bpp);
     { static const int16_t silence[735*2]={0}; if(s->batch_cb) s->batch_cb(silence,735); }
 }
@@ -327,11 +470,20 @@ static int br_frame(nj_lr *s){
     br.prev=now;
     if(chord&&!was){
         if(br.open){br_close(s);return 1;}
-        br.open=1;br.page=BR_HOME;br.row=4;br.modrow=0;br_release_keys(s);br_geom(s,1);
-        br_notice("游戏已暂停");br_draw(s);return 1;
+        br.open=1;br.page=BR_HOME;br.row=4;br.modrow=0;br.confirm=0;br_release_keys(s);br_geom(s,1);
+        br_refresh_slots(s);br_notice("游戏已暂停");br_draw(s);return 1;
     }
     if(!br.open)return 0;
     s->last_run_us=lr_real_us();
+    if(br.confirm){
+        if(edge&BR_KEY(B)){br.confirm=0;br_notice("已取消覆盖");}
+        else if(left||right)br.confirm_yes=left?1:0;
+        else if(edge&BR_KEY(A)){
+            br.confirm=0;
+            if(br.confirm_yes)br_state(s,0);else br_notice("已取消覆盖");
+        }
+        br_draw(s);return 1;
+    }
     if(edge&BR_KEY(B)){
         if(br.page==BR_NUMBER)br.page=br.pending==BR_WRITE?BR_RESULTS:BR_EDITOR;
         else if(br.page==BR_RESULTS)br.page=BR_EDITOR;
@@ -341,12 +493,12 @@ static int br_frame(nj_lr *s){
         br.row=br_panel_move(br.row,up,down);
         if(left||right){
             int d=right?1:-1;
-            if(br.row<2)br.slot=(br.slot-1+d+5)%5+1;
+            if(br.row<2){br.slot=(br.slot-1+d+BR_SLOT_COUNT)%BR_SLOT_COUNT+1;br_refresh_slots(s);}
             else if(br.row==2)br.speed=(br.speed+d+11)%11;
             else if(br.row>=4)br.row=right?5:4;
         }
         if(edge&BR_KEY(A))switch(br.row){
-        case 0:br_state(s,0);break;
+        case 0:br_save_action(s);break;
         case 1:br_state(s,1);break;
         case 3:br.page=BR_EDITOR;break;
         case 4:br_close(s);return 1;

@@ -2,6 +2,8 @@ from pathlib import Path
 import sys, shutil, zipfile, re, struct
 base=Path(__file__).resolve().parent
 up=Path(sys.argv[1])
+version=(base.parent/'VERSION').read_text().strip()
+assert re.fullmatch(r'\d+\.\d+\.\d+',version)
 dist=up/'build/libretro-dist/linux-aarch64'
 overlay=base/'tf-overlay'
 dst=overlay/'Apps/BRICK-PRO-NANO-J2ME'
@@ -20,7 +22,7 @@ for f in dist.rglob('*'):
 shutil.copyfile(base/'adapter/OFL-NotoSansSC.txt',licenses/'OFL-NotoSansSC.txt')
 shutil.copyfile(base/'README.zh-CN.md',dst/'README.zh-CN.md')
 # Normalize shell scripts to LF. Never include any old v0.5.1 path or ROM.
-with zipfile.ZipFile('BRICK-PRO-NANO-J2ME-v0.1.1.zip','w',zipfile.ZIP_DEFLATED) as z:
+with zipfile.ZipFile(f'BRICK-PRO-NANO-J2ME-v{version}-FULL.zip','w',zipfile.ZIP_DEFLATED) as z:
     for f in sorted(overlay.rglob('*')):
         if f.is_file():
             name=f.relative_to(overlay).as_posix()
@@ -33,13 +35,3 @@ with zipfile.ZipFile('BRICK-PRO-NANO-J2ME-v0.1.1.zip','w',zipfile.ZIP_DEFLATED) 
             z.writestr(zi,data)
 print("Verified ARM64 ELF, glibc baseline, isolated ZIP paths.")
 
-with zipfile.ZipFile('BRICK-PRO-NANO-J2ME-v0.1.1-update.zip','w',zipfile.ZIP_DEFLATED) as z:
-    for name in ('Apps/BRICK-PRO-NANO-J2ME/nano_j2me_brick_libretro.so','Apps/BRICK-PRO-NANO-J2ME/README.zh-CN.md','Emus/JAVA_NANO/launch.sh'):
-        f=overlay/name
-        data=f.read_bytes()
-        if f.suffix=='.sh': data=data.replace(b'\r\n',b'\n')
-        zi=zipfile.ZipInfo(name)
-        zi.external_attr=(0o100755 if f.suffix in ('.sh','.so') else 0o100644)<<16
-        zi.compress_type=zipfile.ZIP_DEFLATED
-        z.writestr(zi,data)
-print('Verified isolated update ZIP.')

@@ -6,7 +6,7 @@ APP="$SD_DIR/Apps/BRICK-PRO-NANO-J2ME"
 RA_DIR="$SD_DIR/RetroArch"
 mkdir -p "$APP"
 exec >"$APP/launch.log" 2>&1
-printf '=== BRICK-PRO-NANO-J2ME v0.1.1 ===\n'
+printf '=== BRICK-PRO-NANO-J2ME v0.1.2 ===\n'
 date '+%Y-%m-%d %H:%M:%S' || true
 fail() { printf 'ERROR: %s\n' "$*" >&2; exit 1; }
 [ "$#" -ge 1 ] || fail "Missing JAR path"
