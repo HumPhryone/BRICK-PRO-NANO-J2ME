@@ -43,7 +43,13 @@ int main(int argc,char **argv){
     put(q,"",0);assert(bi_stage(dst,plan));
     assert(bi_join(pending,sizeof pending,dst,BI_PENDING)&&bi_kind(pending)==2);
     f=fopen(p,"rb");assert(f&&fgetc(f)=='O');fclose(f);
-    assert(!bi_stage(dst,plan));assert(bi_apply(dst)==2&&bi_apply(dst)==0);
+    assert(!bi_stage(dst,plan));
+    /* A power-loss/truncated staged store must not replace any existing data. */
+    assert(bi_join(q,sizeof q,pending,"Empty.rms"));put(q,"NJRS",4);
+    assert(bi_apply(dst)<0);f=fopen(p,"rb");assert(f&&fgetc(f)=='O');fclose(f);
+    assert(!remove(q));
+    {char source[BI_PATH];assert(bi_join(source,sizeof source,suite,"EMPTY.rms")&&bi_convert(source,q));}
+    assert(bi_apply(dst)==2&&bi_apply(dst)==0);
     f=fopen(p,"rb");assert(f);tag(f,"NJRS");assert(get2(f)==1&&get2(f)==0);
     assert(get2(f)==10&&get2(f)==3);
     assert(get2(f)==1&&get2(f)==3&&fgetc(f)=='a'&&fgetc(f)=='b'&&fgetc(f)=='c');
