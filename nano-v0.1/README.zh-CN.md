@@ -1,4 +1,4 @@
-# BRICK-PRO-NANO-J2ME 0.1.3 验证版
+# BRICK-PRO-NANO-J2ME 0.1.3 测试版
 
 基于 nano_j2me v0.6.4 (MIT)。独立测试入口，不覆盖 BRICK-PRO-J2ME v0.5.1。
 

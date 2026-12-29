@@ -1,4 +1,4 @@
-# BRICK-PRO-NANO-J2ME v0.1.3 验证分支 — AI 开发交接
+# BRICK-PRO-NANO-J2ME v0.1.3 — AI 开发交接
 
 ## 版本与运行边界
 
