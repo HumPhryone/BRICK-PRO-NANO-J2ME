@@ -1,4 +1,4 @@
-/* BRICK-PRO-NANO-J2ME 0.1.2, MIT. Included by the software libretro port. */
+/* BRICK-PRO-NANO-J2ME 0.1.3, MIT. Included by the software libretro port. */
 #include <errno.h>
 #include <sys/stat.h>
 #include <time.h>
@@ -54,6 +54,8 @@ static struct {
     int open, page, row, modrow, slot, speed, width, trusted, pending, cursor, neg;
     int selected, count, history_stage, history;
     int confirm, confirm_yes, thumb_w, thumb_h;
+    int import_count;
+    unsigned import_conflicts;
     br_slot_meta slots[BR_SLOT_COUNT];
     uint32_t thumb[BR_TH_W*BR_TH_H];
     uint16_t prev;
@@ -388,7 +390,7 @@ static void br_draw(nj_lr *s){
     br_rect(s,0,0,BR_W,BR_H,0x101923);
     br_rect(s,0,0,BR_W,36,0x203340);
     br_text(s,12,7,br.page==BR_HOME?"暂停菜单":br.page==BR_EDITOR?"数值修改器":br.page==BR_RESULTS?"搜索结果":"数值输入",0xffffff);
-    br_right(s,468,7,"0.1.2",0xaecbd1);
+    br_right(s,468,7,"0.1.3",0xaecbd1);
     if(br.page==BR_HOME){
         br_panel(s,43,162,"游戏控制");
         snprintf(line,sizeof line,"< 槽位 %d >",br.slot);
@@ -397,10 +399,9 @@ static void br_draw(nj_lr *s){
         snprintf(line,sizeof line,"< %u.%02ux >",br_speed()/100,br_speed()%100);
         br_row_at(s,18,136,278,"游戏速度",line,br.row==2);
         br_preview_panel(s);
-        br_panel(s,211,54,"数值修改器");
-        if(br.count)snprintf(line,sizeof line,"%d 个候选  >",br.count);
-        else snprintf(line,sizeof line,">");
-        br_row(s,235,"进入修改器",line,br.row==3);
+        br_panel(s,211,54,"功能");
+        br_button(s,18,235,216,"进入修改器",br.row==3,0);
+        br_button(s,246,235,216,"导入旧版存档",br.row==6,0);
         br_button(s,10,269,224,"继续游戏",br.row==4,0);
         br_button(s,246,269,224,"退出游戏",br.row==5,1);
     }else if(br.page==BR_EDITOR){
@@ -434,7 +435,17 @@ static void br_draw(nj_lr *s){
         br_text(s,15,155,"左右选择位数，上下修改数字",0xffffff);
         br_text(s,15,187,"Y 正负  X 清零  A 确认",0xaecbd1);
     }
-    if(br.confirm){
+    if(br.confirm==2){
+        br_rect(s,35,88,410,188,0x47616c);
+        br_rect(s,38,91,404,182,0x172630);
+        br_center(s,38,404,104,"导入旧版游戏存档？",0xffffff);
+        snprintf(line,sizeof line,"匹配 %d 个记录库，覆盖 %u 个",br.import_count,br.import_conflicts);
+        br_center(s,38,404,136,line,0xf4d58b);
+        br_center(s,38,404,161,"备份原存档，重进游戏生效",0xccebee);
+        br_button(s,58,206,174,"是",br.confirm_yes,1);
+        br_button(s,248,206,174,"否",!br.confirm_yes,0);
+        br_center(s,38,404,244,"A 确认  B 取消",0xaecbd1);
+    }else if(br.confirm){
         br_slot_meta *m=&br.slots[br.slot-1];
         br_rect(s,35,88,410,188,0x47616c);
         br_rect(s,38,91,404,182,0x172630);
@@ -459,6 +470,19 @@ static int br_panel_move(int row,int up,int down){
     if(down)return row>=4?0:row+1;
     return row;
 }
+static int br_home_move(int row,int up,int down){
+    if(up){
+        if(row==4)return 3;if(row==5)return 6;
+        if(row==6||row==3)return 2;
+        return row==0?4:row-1;
+    }
+    if(down){
+        if(row==4||row==5)return 0;
+        if(row==3)return 4;if(row==6)return 5;
+        return row+1;
+    }
+    return row;
+}
 /* Return nonzero when this frontend frame belongs to the menu. No VM clock
  * tick or game input while open; safe-point operations use the existing worker. */
 static int br_frame(nj_lr *s){
@@ -476,11 +500,15 @@ static int br_frame(nj_lr *s){
     if(!br.open)return 0;
     s->last_run_us=lr_real_us();
     if(br.confirm){
-        if(edge&BR_KEY(B)){br.confirm=0;br_notice("已取消覆盖");}
+        if(edge&BR_KEY(B)){br.confirm=0;br_notice("已取消");}
         else if(left||right)br.confirm_yes=left?1:0;
         else if(edge&BR_KEY(A)){
+            int action=br.confirm;
             br.confirm=0;
-            if(br.confirm_yes)br_state(s,0);else br_notice("已取消覆盖");
+            if(br.confirm_yes&&action==2){
+                unsigned conflicts=0;int rc=br_legacy(s,1,&conflicts);
+                br_notice(rc>0?"导入已准备，请退出并重新进入":rc==-2?"已有待导入存档，请重新进入":"导入失败，原存档未改变");
+            }else if(br.confirm_yes)br_state(s,0);else br_notice("已取消");
         }
         br_draw(s);return 1;
     }
@@ -490,12 +518,13 @@ static int br_frame(nj_lr *s){
         else if(br.page==BR_EDITOR){br.page=BR_HOME;br.row=3;}
         else{br_close(s);return 1;}
     }else if(br.page==BR_HOME){
-        br.row=br_panel_move(br.row,up,down);
+        br.row=br_home_move(br.row,up,down);
         if(left||right){
             int d=right?1:-1;
             if(br.row<2){br.slot=(br.slot-1+d+BR_SLOT_COUNT)%BR_SLOT_COUNT+1;br_refresh_slots(s);}
             else if(br.row==2)br.speed=(br.speed+d+11)%11;
-            else if(br.row>=4)br.row=right?5:4;
+            else if(br.row==3||br.row==6)br.row=right?6:3;
+            else if(br.row==4||br.row==5)br.row=right?5:4;
         }
         if(edge&BR_KEY(A))switch(br.row){
         case 0:br_save_action(s);break;
@@ -503,6 +532,11 @@ static int br_frame(nj_lr *s){
         case 3:br.page=BR_EDITOR;break;
         case 4:br_close(s);return 1;
         case 5:br_close(s);if(s->environ_cb)s->environ_cb(RETRO_ENVIRONMENT_SHUTDOWN,NULL);return 1;
+        case 6:
+            br.import_count=br_legacy(s,0,&br.import_conflicts);
+            if(br.import_count>0){br.confirm=2;br.confirm_yes=0;}
+            else br_notice(br.import_count==-2?"已有待导入存档，请重新进入":br.import_count<0?"旧版存档冲突或无法识别":"未找到本游戏的旧版存档");
+            break;
         }
     }else if(br.page==BR_EDITOR){
         br.modrow=br_panel_move(br.modrow,up,down);
@@ -534,3 +568,4 @@ static int br_frame(nj_lr *s){
     }
     br_draw(s);return 1;
 }
+

@@ -3152,6 +3152,37 @@ static void lr_publish_memory_maps(nj_lr *s)
 
 static int lr_request_state(nj_lr *s, int kind, const void *input,
                             nj_size input_size, nj_u1 **out, nj_size *out_size);
+#include "brick_rms_import.inc"
+/* Use FreeJ2ME's actual suite naming rule: MIDlet-1 display name,
+ * trimmed and with colons removed; not the JAR filename or MIDlet-Name. */
+static int br_legacy(nj_lr *s,int stage,unsigned *conflicts)
+{
+#if !defined(_WIN32)
+    char raw[2048],suite[BI_NAME],vendor[BI_NAME],version[BI_NAME],pending[BI_PATH];
+    const char *root=getenv("BRICK_NANO_LEGACY_RMS"),*p,*end;
+    unsigned n=0,commas=0;int rc;bi_plan *plan;
+    if(!root||!*root||!s->app||!getenv("BRICK_NANO_GAME_DIR"))return 0;
+    if(!bi_join(pending,sizeof pending,s->base_dir,BI_PENDING))return -1;
+    if(bi_kind(pending)!=0)return -2;
+    if(nj_app_get_property(s->app,"MIDlet-1",raw,sizeof raw)!=NJ_OK)return -1;
+    for(p=raw;*p;p++)if(*p==',')commas++;
+    if(commas<1||commas>2)return -1;
+    p=bi_ws(raw);end=strchr(p,',');if(!end)return -1;
+    if(commas==1){const char *slash=strchr(p,'/');if(!slash||slash>=end)return -1;end=slash;}
+    while(end>p&&(end[-1]==' '||end[-1]=='\t'))end--;
+    for(;p<end;p++)if(*p!=':'){if(n+1>=sizeof suite)return -1;suite[n++]=*p;}
+    suite[n]=0;if(!n)return -1;
+    if(nj_app_get_property(s->app,"MIDlet-Vendor",vendor,sizeof vendor)!=NJ_OK)return -1;
+    if(nj_app_get_property(s->app,"MIDlet-Version",version,sizeof version)!=NJ_OK)strcpy(version,"null");
+    plan=calloc(1,sizeof *plan);if(!plan)return -1;
+    rc=bi_scan(root,s->base_dir,suite,vendor,version,plan);
+    if(conflicts)*conflicts=plan->conflicts;
+    if(stage&&rc>0&&!bi_stage(s->base_dir,plan))rc=-1;
+    free(plan);return rc;
+#else
+    (void)s;(void)stage;(void)conflicts;return 0;
+#endif
+}
 #include "brick_menu.inc"
 static void lr_serve_state_request(nj_lr *s)
 {
@@ -3731,6 +3762,17 @@ static bool lr_load(const struct retro_game_info *info, int resetting)
     s->midlet_class = midlet_class;
     s->midlet = NULL;
     s->load_ready = 0;
+
+    /* RMS files must be in place before the Java constructor can open them. */
+    if (getenv("BRICK_NANO_GAME_DIR")) {
+        int imported = bi_apply(s->base_dir);
+        if (imported < 0) {
+            lr_log(s, RETRO_LOG_ERROR, "legacy RMS import failed; pending files retained");
+            lr_unload(s);
+            return false;
+        }
+        if (imported > 0) lr_log(s, RETRO_LOG_INFO, "imported %d legacy RMS stores", imported);
+    }
 
 #if NJ_LIBRETRO_HW
     if (!resetting) lr_hw_negotiate(s);
@@ -4329,3 +4371,4 @@ RETRO_API size_t retro_get_memory_size(unsigned id)
     lr_mutex_unlock(&s->lock);
     return (size_t)size;
 }
+

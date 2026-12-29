@@ -6,7 +6,7 @@ APP="$SD_DIR/Apps/BRICK-PRO-NANO-J2ME"
 RA_DIR="$SD_DIR/RetroArch"
 mkdir -p "$APP"
 exec >"$APP/launch.log" 2>&1
-printf '=== BRICK-PRO-NANO-J2ME v0.1.2 ===\n'
+printf '=== BRICK-PRO-NANO-J2ME v0.1.3 ===\n'
 date '+%Y-%m-%d %H:%M:%S' || true
 fail() { printf 'ERROR: %s\n' "$*" >&2; exit 1; }
 [ "$#" -ge 1 ] || fail "Missing JAR path"
@@ -33,6 +33,8 @@ HASH=${HASH%% *}
 case "$HASH" in *[!0-9a-fA-F]*) fail "Invalid game hash";; esac
 BRICK_NANO_GAME_DIR="$APP/games/$HASH"
 export BRICK_NANO_GAME_DIR
+BRICK_NANO_LEGACY_RMS="$SD_DIR/Apps/J2ME-Value-Editor/saves/freej2me/rms"
+export BRICK_NANO_LEGACY_RMS
 mkdir -p "$BRICK_NANO_GAME_DIR" "$BRICK_NANO_GAME_DIR/states" "$APP/system" "$APP/config" "$APP/screenshots"
 printf '%s\n' "$ROM" >"$BRICK_NANO_GAME_DIR/rom-path.txt"
 printf 'ROM=%s\nSHA256=%s\n' "$ROM" "$HASH"
@@ -66,3 +68,4 @@ if [ -f "$RA_DIR/retroarch.cfg" ]; then
 else
     exec "$RA" -v --config "$SESSION" -L "$CORE" "$ROM"
 fi
+

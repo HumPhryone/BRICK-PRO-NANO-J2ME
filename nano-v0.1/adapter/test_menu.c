@@ -32,6 +32,10 @@ typedef struct {
 } nj_lr;
 static int stub_shutdown,frames; static uint16_t buttons;
 static int requests,last_request,fail_save,expected_bpp=2;
+static int import_calls;
+static int br_legacy(nj_lr *s,int stage,unsigned *conflicts){
+    (void)s;if(conflicts)*conflicts=1;if(stage)import_calls++;return 2;
+}
 static void lr_mutex_lock(int *l){(void)l;}
 static void lr_mutex_unlock(int *l){(void)l;}
 static void lr_publish_memory_maps(nj_lr *s){(void)s;}
@@ -155,8 +159,15 @@ int main(int argc,char **argv){
     tap(&s,BR_KEY(L2)|BR_KEY(R2));assert(br.open&&br.row==4);
     tap(&s,BR_KEY(RIGHT));assert(br.row==5);
     tap(&s,BR_KEY(LEFT));assert(br.row==4);
+    tap(&s,BR_KEY(UP));assert(br.row==3);
+    tap(&s,BR_KEY(RIGHT));assert(br.row==6);
+    tap(&s,BR_KEY(A));assert(br.confirm==2&&!br.confirm_yes&&import_calls==0);
+    tap(&s,BR_KEY(A));assert(!br.confirm&&import_calls==0);
+    tap(&s,BR_KEY(A));tap(&s,BR_KEY(LEFT));assert(br.confirm_yes);
+    tap(&s,BR_KEY(A));assert(!br.confirm&&import_calls==1);
     tap(&s,BR_KEY(L2)|BR_KEY(R2));assert(!br.open&&!stub_shutdown);
     assert(frames>40);
     puts("PASS: old state preview and timestamp; RGB565/XRGB8888; empty/occupied/error slots; two-edge overwrite; decline/cancel/failure preserve data; menu and load regressions");
     return 0;
 }
+

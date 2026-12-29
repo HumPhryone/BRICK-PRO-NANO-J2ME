@@ -42,6 +42,8 @@ jobs:
           gcc -std=c99 -I upstream-patched/src/port/libretro nano-v0.1/adapter/test_menu.c -o /tmp/br-menu-test
           test_dir=$(mktemp -d)
           /tmp/br-menu-test "$test_dir"
+          gcc -std=c99 -Wall -Wextra nano-v0.1/adapter/test_rms_import.c -o /tmp/br-rms-import-test
+          /tmp/br-rms-import-test "$(mktemp -d)"
       - name: Fetch Zig 0.15.2
         run: |
           set -euxo pipefail
@@ -135,3 +137,4 @@ jobs:
           printf '```\n' >> "$RUNNER_TEMP/release-notes.md"
           gh release create "$tag" --repo "$GITHUB_REPOSITORY" --target "$(git -C "$GITHUB_WORKSPACE" rev-parse HEAD)" --title "BRICK-PRO-NANO-J2ME $tag (测试版)" --prerelease --latest=false --notes-file "$RUNNER_TEMP/release-notes.md" "BRICK-PRO-NANO-J2ME-$tag-FULL.zip" "BRICK-PRO-NANO-J2ME-$tag-source.zip"
           gh release view "$tag" --repo "$GITHUB_REPOSITORY" --json url,tagName,assets
+
