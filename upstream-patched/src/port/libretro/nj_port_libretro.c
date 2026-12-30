@@ -3155,32 +3155,51 @@ static int lr_request_state(nj_lr *s, int kind, const void *input,
 #include "brick_rms_import.inc"
 /* Use FreeJ2ME's actual suite naming rule: MIDlet-1 display name,
  * trimmed and with colons removed; not the JAR filename or MIDlet-Name. */
-static int br_legacy(nj_lr *s,int stage,unsigned *conflicts)
+static int br_legacy(nj_lr *s,int stage,unsigned *conflicts,unsigned *warning)
 {
 #if !defined(_WIN32)
-    char raw[2048],suite[BI_NAME],vendor[BI_NAME],version[BI_NAME],pending[BI_PATH];
-    const char *root=getenv("BRICK_NANO_LEGACY_RMS"),*p,*end;
+    char raw[2048],suite[BI_NAME]={0},alt[BI_NAME]={0},jar[BI_NAME]={0};
+    char vendor[BI_NAME],version[BI_NAME],pending[BI_PATH];
+    const char *root=getenv("BRICK_NANO_LEGACY_RMS"),*sd=getenv("BRICK_NANO_SD_ROOT"),*p,*end;
+    const char *names[]={suite,alt,jar};
     unsigned n=0,commas=0;int rc;bi_plan *plan;
-    if(!root||!*root||!s->app||!getenv("BRICK_NANO_GAME_DIR"))return 0;
+    if((!root||!*root)&&(!sd||!*sd))return 0;
+    if(!s->app||!getenv("BRICK_NANO_GAME_DIR"))return 0;
     if(!bi_join(pending,sizeof pending,s->base_dir,BI_PENDING))return -1;
     if(bi_kind(pending)!=0)return -2;
-    if(nj_app_get_property(s->app,"MIDlet-1",raw,sizeof raw)!=NJ_OK)return -1;
-    for(p=raw;*p;p++)if(*p==',')commas++;
-    if(commas<1||commas>2)return -1;
-    p=bi_ws(raw);end=strchr(p,',');if(!end)return -1;
-    if(commas==1){const char *slash=strchr(p,'/');if(!slash||slash>=end)return -1;end=slash;}
-    while(end>p&&(end[-1]==' '||end[-1]=='\t'))end--;
-    for(;p<end;p++)if(*p!=':'){if(n+1>=sizeof suite)return -1;suite[n++]=*p;}
-    suite[n]=0;if(!n)return -1;
-    if(nj_app_get_property(s->app,"MIDlet-Vendor",vendor,sizeof vendor)!=NJ_OK)return -1;
+    if(nj_app_get_property(s->app,"MIDlet-1",raw,sizeof raw)==NJ_OK){
+        for(p=raw;*p;p++)if(*p==',')commas++;
+        p=bi_ws(raw);end=strchr(p,',');
+        if(commas==1&&end){const char *slash=strchr(p,'/');if(slash&&slash<end)end=slash;}
+        if(end){
+            while(end>p&&(end[-1]==' '||end[-1]=='\t'))end--;
+            for(;p<end&&n+1<sizeof suite;p++)if(*p!=':')suite[n++]=*p;
+            suite[n]=0;if(p<end)suite[0]=0;
+        }
+    }
+    if(nj_app_get_property(s->app,"MIDlet-Name",raw,sizeof raw)==NJ_OK){
+        p=bi_ws(raw);end=p+strlen(p);n=0;
+        while(end>p&&(end[-1]==' '||end[-1]=='\t'))end--;
+        for(;p<end&&n+1<sizeof alt;p++)if(*p!=':')alt[n++]=*p;
+        alt[n]=0;if(p<end)alt[0]=0;
+    }
+    p=strrchr(s->game_path,'/');p=p?p+1:s->game_path;
+    if(strlen(p)<sizeof jar){
+        snprintf(jar,sizeof jar,"%s",p);
+        for(n=0;jar[n];n++)if(jar[n]=='.')jar[n]='_';
+    }
+    if(nj_app_get_property(s->app,"MIDlet-Vendor",vendor,sizeof vendor)!=NJ_OK)strcpy(vendor,"null");
     if(nj_app_get_property(s->app,"MIDlet-Version",version,sizeof version)!=NJ_OK)strcpy(version,"null");
+    fprintf(stderr,"[Legacy RMS] current MIDlet-1='%s' MIDlet-Name='%s' jar='%s' vendor='%s' version='%s'\n",
+            suite,alt,jar,vendor,version);
     plan=calloc(1,sizeof *plan);if(!plan)return -1;
-    rc=bi_scan(root,s->base_dir,suite,vendor,version,plan);
+    rc=bi_discover(root,sd,s->base_dir,names,3,vendor,version,plan);
     if(conflicts)*conflicts=plan->conflicts;
+    if(warning)*warning=(plan->version_mismatch?1u:0u)|(plan->alternate_name?2u:0u)|(plan->legacy_binary?4u:0u);
     if(stage&&rc>0&&!bi_stage(s->base_dir,plan))rc=-1;
     free(plan);return rc;
 #else
-    (void)s;(void)stage;(void)conflicts;return 0;
+    (void)s;(void)stage;(void)conflicts;(void)warning;return 0;
 #endif
 }
 #include "brick_menu.inc"
@@ -4371,4 +4390,3 @@ RETRO_API size_t retro_get_memory_size(unsigned id)
     lr_mutex_unlock(&s->lock);
     return (size_t)size;
 }
-
