@@ -1,4 +1,4 @@
-/* BRICK-PRO-NANO-J2ME 0.1.4, MIT. Included by the software libretro port. */
+/* BRICK-PRO-NANO-J2ME 0.1.5, MIT. Included by the software libretro port. */
 #include <errno.h>
 #include <sys/stat.h>
 #include <time.h>
@@ -390,7 +390,7 @@ static void br_draw(nj_lr *s){
     br_rect(s,0,0,BR_W,BR_H,0x101923);
     br_rect(s,0,0,BR_W,36,0x203340);
     br_text(s,12,7,br.page==BR_HOME?"暂停菜单":br.page==BR_EDITOR?"数值修改器":br.page==BR_RESULTS?"搜索结果":"数值输入",0xffffff);
-    br_right(s,468,7,"0.1.4",0xaecbd1);
+    br_right(s,468,7,"0.1.5",0xaecbd1);
     if(br.page==BR_HOME){
         br_panel(s,43,162,"游戏控制");
         snprintf(line,sizeof line,"< 槽位 %d >",br.slot);
@@ -438,7 +438,7 @@ static void br_draw(nj_lr *s){
     if(br.confirm==2){
         br_rect(s,35,88,410,188,0x47616c);
         br_rect(s,38,91,404,182,0x172630);
-        br_center(s,38,404,104,br.import_warning&4?"旧格式，核对后导入？":br.import_warning&1?"版本不同，仍导入？":br.import_warning&2?"名称不同，仍导入？":"导入旧版游戏存档？",0xffffff);
+        br_center(s,38,404,104,br.import_warning&4?"旧格式，核对后导入？":(br.import_warning&9)==9?"中文乱码，版本不同":br.import_warning&8?"中文乱码，核对后导入？":br.import_warning&1?"版本不同，仍导入？":br.import_warning&2?"名称不同，仍导入？":"导入旧版游戏存档？",0xffffff);
         snprintf(line,sizeof line,"匹配 %d 个记录库，覆盖 %u 个",br.import_count,br.import_conflicts);
         br_center(s,38,404,136,line,0xf4d58b);
         br_center(s,38,404,161,br.import_warning?"请核对同一游戏，重进生效":"备份原存档，重进游戏生效",0xccebee);
