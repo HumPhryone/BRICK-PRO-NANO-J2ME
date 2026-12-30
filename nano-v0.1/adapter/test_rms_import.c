@@ -98,24 +98,25 @@ int main(int argc,char **argv){
         const char *names[]={"中文-名称"};
         char encoded[BI_PATH],folder[BI_PATH],fakedir[BI_PATH],a[BI_PATH];
         const char *base="7bdfeb3208chjvz3jlc3m_";
+        const char *broken="?" "?-??"; /* split literal to avoid C99 trigraph */
         assert(bi_suite_dir(names[0],encoded)&&!strcmp(encoded,"7bd59936_5Lit5paHLeWQjeensA"));
         assert(bi_owner_prefix(base,names[0],"厂商"));
         assert(!bi_owner_prefix(base,names[0],"仿商"));
-        assert(bi_lossy_identity("??-??",names[0])&&bi_lossy_identity("??","厂商"));
-        assert(!bi_lossy_identity("??-xx",names[0])&&!bi_lossy_identity("????",names[0]));
+        assert(bi_lossy_identity(broken,names[0])&&bi_lossy_identity("??","厂商"));
+        assert(!bi_lossy_identity("?" "?-xx",names[0])&&!bi_lossy_identity("????",names[0]));
         assert(!bi_lossy_identity("??","AB"));
         assert(bi_join(folder,sizeof folder,root,encoded)&&!mkdir(folder,0700));
         assert(bi_join(p,sizeof p,folder,"7bdfeb3208chjvz3jlc3m_.rms"));
-        meta(p,"??-??","??","progress",base,"1, 3",4);
+        meta(p,broken,"??","progress",base,"1, 3",4);
         assert(bi_join(p,sizeof p,folder,"7bdfeb3208chjvz3jlc3m_.1"));put(p,"save",4);
         assert(bi_join(p,sizeof p,folder,"7bdfeb3208chjvz3jlc3m_.3"));put(p,"data",4);
         /* A matching replacement pattern with the wrong filename hash
          * or the wrong suite directory must not be accepted. */
         assert(bi_join(p,sizeof p,folder,"00000000BAD.rms"));
-        meta(p,"??-??","??","Other","00000000BAD","",1);
+        meta(p,broken,"??","Other","00000000BAD","",1);
         assert(bi_join(fakedir,sizeof fakedir,root,"7bd59936_fake")&&!mkdir(fakedir,0700));
         assert(bi_join(a,sizeof a,fakedir,"7bdfeb3208chjvz3jlc3m_.rms"));
-        meta(a,"??-??","??","Other",base,"",1);
+        meta(a,broken,"??","Other",base,"",1);
         assert(bi_discover(root,NULL,dst,names,1,"仿商","1.0",plan)==0);
         assert(bi_discover(root,NULL,dst,names,1,"厂商","1.0",plan)==1);
         assert(plan->encoding_recovered&&!plan->version_mismatch&&!plan->alternate_name);
