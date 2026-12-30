@@ -34,7 +34,7 @@ static int stub_shutdown,frames; static uint16_t buttons;
 static int requests,last_request,fail_save,expected_bpp=2;
 static int import_calls;
 static int br_legacy(nj_lr *s,int stage,unsigned *conflicts,unsigned *warning){
-    (void)s;if(conflicts)*conflicts=1;if(warning)*warning=1;if(stage)import_calls++;return 2;
+    (void)s;if(conflicts)*conflicts=1;if(warning)*warning=8;if(stage)import_calls++;return 2;
 }
 static void lr_mutex_lock(int *l){(void)l;}
 static void lr_mutex_unlock(int *l){(void)l;}
@@ -161,7 +161,7 @@ int main(int argc,char **argv){
     tap(&s,BR_KEY(LEFT));assert(br.row==4);
     tap(&s,BR_KEY(UP));assert(br.row==3);
     tap(&s,BR_KEY(RIGHT));assert(br.row==6);
-    tap(&s,BR_KEY(A));assert(br.confirm==2&&!br.confirm_yes&&br.import_warning==1&&import_calls==0);
+    tap(&s,BR_KEY(A));assert(br.confirm==2&&!br.confirm_yes&&br.import_warning==8&&import_calls==0);
     tap(&s,BR_KEY(A));assert(!br.confirm&&import_calls==0);
     tap(&s,BR_KEY(A));tap(&s,BR_KEY(LEFT));assert(br.confirm_yes);
     tap(&s,BR_KEY(A));assert(!br.confirm&&import_calls==1);

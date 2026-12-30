@@ -91,6 +91,47 @@ int main(int argc,char **argv){
         assert(bi_join(b,sizeof b,a,"S.1"));put(b,"y",1);
         assert(bi_discover(root,argv[1],dst,names,2,"Vendor","1.0",plan)<0);
     }
+    /* Device charset regression: both Chinese JSON identities became '?',
+     * but the exact suite folder and vendor/suite filename hash survived.
+     * Synthetic payloads, not an actual user's saved game. */
+    {
+        const char *names[]={"中文-名称"};
+        char encoded[BI_PATH],folder[BI_PATH],fakedir[BI_PATH],a[BI_PATH];
+        const char *base="7bdfeb3208chjvz3jlc3m_";
+        assert(bi_suite_dir(names[0],encoded)&&!strcmp(encoded,"7bd59936_5Lit5paHLeWQjeensA"));
+        assert(bi_owner_prefix(base,names[0],"厂商"));
+        assert(!bi_owner_prefix(base,names[0],"仿商"));
+        assert(bi_lossy_identity("??-??",names[0])&&bi_lossy_identity("??","厂商"));
+        assert(!bi_lossy_identity("??-xx",names[0])&&!bi_lossy_identity("????",names[0]));
+        assert(!bi_lossy_identity("??","AB"));
+        assert(bi_join(folder,sizeof folder,root,encoded)&&!mkdir(folder,0700));
+        assert(bi_join(p,sizeof p,folder,"7bdfeb3208chjvz3jlc3m_.rms"));
+        meta(p,"??-??","??","progress",base,"1, 3",4);
+        assert(bi_join(p,sizeof p,folder,"7bdfeb3208chjvz3jlc3m_.1"));put(p,"save",4);
+        assert(bi_join(p,sizeof p,folder,"7bdfeb3208chjvz3jlc3m_.3"));put(p,"data",4);
+        /* A matching replacement pattern with the wrong filename hash
+         * or the wrong suite directory must not be accepted. */
+        assert(bi_join(p,sizeof p,folder,"00000000BAD.rms"));
+        meta(p,"??-??","??","Other","00000000BAD","",1);
+        assert(bi_join(fakedir,sizeof fakedir,root,"7bd59936_fake")&&!mkdir(fakedir,0700));
+        assert(bi_join(a,sizeof a,fakedir,"7bdfeb3208chjvz3jlc3m_.rms"));
+        meta(a,"??-??","??","Other",base,"",1);
+        assert(bi_discover(root,NULL,dst,names,1,"仿商","1.0",plan)==0);
+        assert(bi_discover(root,NULL,dst,names,1,"厂商","1.0",plan)==1);
+        assert(plan->encoding_recovered&&!plan->version_mismatch&&!plan->alternate_name);
+        assert(!strcmp(plan->item[0].target,"progress.rms"));
+        assert(bi_discover(root,NULL,dst,names,1,"厂商","2.0",plan)==1);
+        assert(plan->encoding_recovered&&plan->version_mismatch);
+        assert(bi_discover(root,NULL,dst,names,1,"厂商","1.0",plan)==1);
+        assert(bi_stage(dst,plan)&&bi_apply(dst)==1);
+        assert(bi_join(p,sizeof p,dst,"progress.rms"));
+        f=fopen(p,"rb");assert(f);tag(f,"NJRS");
+        assert(get2(f)==1&&get2(f)==0&&get2(f)==4&&get2(f)==2);
+        assert(get2(f)==1&&get2(f)==4);{char b[4];assert(fread(b,1,4,f)==4&&!memcmp(b,"save",4));}
+        assert(get2(f)==3&&get2(f)==4);{char b[4];assert(fread(b,1,4,f)==4&&!memcmp(b,"data",4));}
+        tag(f,"NJMT");assert(get4(f)==1);{uint64_t hi=get4(f);assert((hi<<32| get4(f))==1704067200000ULL);}
+        assert(fgetc(f)==EOF&&!fclose(f));
+    }
     /* Pre-JSON formats: exact FreeJ2ME directory identity, preserved sparse
      * IDs, byte payloads and timestamps, with explicit old-format warning. */
     {
@@ -119,5 +160,5 @@ int main(int argc,char **argv){
     /* Ambiguous flattened store names must never overwrite each other. */
     assert(bi_join(p,sizeof p,suite,"DUP.rms"));meta(p,"游戏","Vendor","A_进度","DUP","",1);
     assert(bi_scan(root,dst,"游戏","Vendor","1.0",plan)<0);
-    free(plan);free(big);puts("PASS: legacy RMS match, sparse IDs, empty records, overflow, timestamps, staging, backup, missing payload and collision");return 0;
+    free(plan);free(big);puts("PASS: legacy RMS match, Chinese charset recovery with independent suite/vendor checks, sparse IDs, empty records, overflow, timestamps, staging, backup, missing payload and collision");return 0;
 }

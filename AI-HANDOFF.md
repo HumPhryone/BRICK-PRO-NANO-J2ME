@@ -1,4 +1,4 @@
-# BRICK-PRO-NANO-J2ME v0.1.4 — AI 开发交接
+# BRICK-PRO-NANO-J2ME v0.1.5 — AI 开发交接
 
 ## 版本与运行边界
 
@@ -13,7 +13,7 @@
 | --- | --- |
 | `upstream-patched/src/port/libretro/brick_menu.inc` | 实际编译的 L2+R2 菜单、存读档、倍速、数值搜索/筛选/写入/记录 |
 | `upstream-patched/src/port/libretro/brick_font.h` | 实际编译的中文 UI 字形 |
-| `upstream-patched/src/port/libretro/brick_rms_import.inc` | FreeJ2ME JSON 及早期二进制 RMS 检测、转换、校验、暂存与下次启动备份应用 |
+| `upstream-patched/src/port/libretro/brick_rms_import.inc` | FreeJ2ME JSON 及早期二进制 RMS 检测、中文身份恢复（精确哈希目录和文件名前缀双校验）、转换、暂存与下次启动备份应用 |
 | `upstream-patched/src/port/libretro/nj_port_libretro.c` | Libretro 集成与生命周期 |
 | `upstream-patched/src/` | 已适配的完整 C 虚拟机、时钟、状态保存等实现 |
 | `nano-v0.1/tf-overlay/Emus/JAVA_NANO/launch.sh` | 原厂入口、ROM hash、独立配置和日志 |

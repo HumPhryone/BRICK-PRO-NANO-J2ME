@@ -62,7 +62,7 @@ typedef struct {
     bi_item item[BI_MAX_STORES];
     unsigned count, conflicts;
     int version_mismatch;
-    int alternate_name, legacy_binary;
+    int alternate_name, legacy_binary, encoding_recovered;
     char source_version[BI_NAME];
 } bi_plan;
 
@@ -186,19 +186,69 @@ static int bi_target(const char *name,char out[BI_NAME])
     memcpy(out+n,".rms",5);
     return bi_leaf(out);
 }
-static int bi_matches(const bi_meta *m,const char *suite,const char *vendor,const char *version,int relaxed)
+/* Java String.hashCode() operates on UTF-16 code units, not UTF-8 bytes. */
+static int bi_java_hash(const char *s,uint32_t *out)
 {
-    return !strcmp(m->owner,suite)&&!strcmp(m->vendor,vendor)&&
-           (relaxed||!strcmp(m->version,version));
+    const unsigned char *p=(const unsigned char*)s;
+    uint32_t hash=0,u;unsigned k;
+    while(*p){
+        unsigned c=*p++;
+        if(c<0x80)u=c;
+        else{
+            if(c>=0xc2&&c<=0xdf){u=c&31;k=1;}
+            else if(c>=0xe0&&c<=0xef){u=c&15;k=2;}
+            else if(c>=0xf0&&c<=0xf4){u=c&7;k=3;}
+            else return 0;
+            unsigned width=k;
+            while(k--){if((*p&0xc0)!=0x80)return 0;u=(u<<6)|(*p++&63);}
+            if((width==2&&u<0x800)||(width==3&&u<0x10000)||u>0x10ffff||
+               (u>=0xd800&&u<=0xdfff))return 0;
+        }
+        if(u<=0xffff)hash=hash*31u+u;
+        else{u-=0x10000;hash=hash*31u+0xd800u+(u>>10);hash=hash*31u+0xdc00u+(u&1023);}
+    }
+    *out=hash;return 1;
 }
-/* Scan the exact FreeJ2ME RMS root. We require owner + vendor + version,
- * and refuse duplicates or a mixture of stores from different suites.
- * No filename-only guessing: old RMS metadata has no JAR hash. */
+static int bi_suite_dir(const char *s,char out[BI_PATH]);
+/* The old Java writer used the default charset for JSON. On the device,
+ * unmappable characters became literal '?', even though the directory
+ * was generated from the original UTF-8 suite name. Match only this
+ * specific loss pattern; never treat '?' as an arbitrary wildcard. */
+static int bi_lossy_identity(const char *stored,const char *expected)
+{
+    const unsigned char *a=(const unsigned char*)stored,*b=(const unsigned char*)expected;
+    uint32_t dummy;unsigned n,i;int lost=0;
+    if(!bi_java_hash(expected,&dummy))return 0;
+    while(*b){
+        if(*b<0x80){
+            if(*a!=*b)return 0;
+            a++;b++;continue;
+        }
+        n=*b<0xe0?2u:*b<0xf0?3u:4u;
+        if(*a=='?'){lost=1;a++;b+=n;continue;}
+        for(i=0;i<n;i++)if(*a++!=*b++)return 0;
+    }
+    return lost&&!*a;
+}
+/* FreeJ2ME generateBaseName prefixes every JSON store filename with
+ * ownerHashcode(vendor, suite) = vendor.hashCode() ^ suite.hashCode().
+ * Recover a lossy owner/vendor only if BOTH the complete encoded suite
+ * directory and this original vendor/suite hash agree. */
+static int bi_owner_prefix(const char *base,const char *suite,const char *vendor)
+{
+    uint32_t sh,vh;char expected[9];
+    if(strlen(base)<8||!bi_java_hash(suite,&sh)||!bi_java_hash(vendor,&vh))return 0;
+    if(snprintf(expected,sizeof expected,"%08x",sh^vh)!=8)return 0;
+    return !strncasecmp(base,expected,8);
+}
+/* Scan the FreeJ2ME RMS root. Exact metadata or independently verified
+ * lossy-charset identity is required; reject ambiguous candidates. */
 static int bi_scan_mode(const char *root,const char *dest,const char *suite,
                    const char *vendor,const char *version,bi_plan *plan,int relaxed)
 {
     DIR *dirs,*files; struct dirent *d,*f; char folder[BI_PATH],path[BI_PATH],out[BI_PATH];
-    unsigned selected=0,dirs_seen=0,meta_seen=0,parsed=0,owners=0,vendors=0,versions=0; int result=0;
+    char encoded[BI_PATH];int have_encoded=bi_suite_dir(suite,encoded);
+    unsigned selected=0,dirs_seen=0,meta_seen=0,parsed=0,owners=0,vendors=0,versions=0,recovered=0; int result=0;
     memset(plan,0,sizeof *plan);
     if(!root||bi_kind(root)!=2||!(dirs=opendir(root))){
         fprintf(stderr,"[Legacy RMS] not accessible: %s\n",root?root:"(null)");
@@ -206,25 +256,35 @@ static int bi_scan_mode(const char *root,const char *dest,const char *suite,
     }
     while((d=readdir(dirs))) {
         unsigned start=plan->count; int bad=0,matched=0;
+        int encoded_match=have_encoded&&!strcmp(d->d_name,encoded);
         if(!bi_leaf(d->d_name)||!bi_join(folder,sizeof folder,root,d->d_name)||
            bi_kind(folder)!=2||!(files=opendir(folder)))continue;
         dirs_seen++;
         while((f=readdir(files))) {
-            bi_meta m; unsigned i; char target[BI_NAME];
+            bi_meta m; unsigned i; char target[BI_NAME];int owner_ok,vendor_ok,loss=0;
             if(!bi_rms_name(f->d_name))continue;
             meta_seen++;
             if(!bi_leaf(f->d_name)||!bi_join(path,sizeof path,folder,f->d_name)||
                !bi_meta_read(path,&m)){bad=1;continue;}
             parsed++;
-            if(!strcmp(m.owner,suite)){
+            owner_ok=!strcmp(m.owner,suite);vendor_ok=!strcmp(m.vendor,vendor);
+            if(encoded_match&&(!owner_ok||!vendor_ok)&&bi_owner_prefix(m.base,suite,vendor)){
+                if(!owner_ok&&bi_lossy_identity(m.owner,suite)){owner_ok=1;loss=1;}
+                if(!vendor_ok&&bi_lossy_identity(m.vendor,vendor)){vendor_ok=1;loss=1;}
+            }
+            if(owner_ok){
                 owners++;
-                if(!strcmp(m.vendor,vendor)){vendors++;if(!strcmp(m.version,version))versions++;}
+                if(vendor_ok){vendors++;if(!strcmp(m.version,version))versions++;}
                 fprintf(stderr,"[Legacy RMS] owner match: %s, vendor='%s', version='%s'\n",path,m.vendor,m.version);
             }
             /* Stores from another game/version sharing the FreeJ2ME folder
              * do not poison the exact match; never copy them. */
-            if(!bi_matches(&m,suite,vendor,version,relaxed)){bi_meta_free(&m);continue;}
+            if(!owner_ok||!vendor_ok||(!relaxed&&strcmp(m.version,version))){bi_meta_free(&m);continue;}
             matched=1;
+            if(loss){
+                plan->encoding_recovered=1;recovered++;
+                fprintf(stderr,"[Legacy RMS] recovered charset-damaged identity using exact suite directory and vendor/suite filename hash: %s\n",path);
+            }
             if(!plan->source_version[0])snprintf(plan->source_version,sizeof plan->source_version,"%s",m.version);
             else if(strcmp(plan->source_version,m.version)){bad=1;bi_meta_free(&m);continue;}
             if(strcmp(m.version,version))plan->version_mismatch=1;
@@ -247,8 +307,8 @@ static int bi_scan_mode(const char *root,const char *dest,const char *suite,
     result=(int)plan->count;
 done:
     closedir(dirs);
-    fprintf(stderr,"[Legacy RMS] root='%s' suite='%s' vendor='%s' version='%s' fallback=%d folders=%u metadata=%u parsed=%u owner=%u vendor=%u version=%u result=%d\n",
-            root,suite,vendor,version,relaxed,dirs_seen,meta_seen,parsed,owners,vendors,versions,result);
+    fprintf(stderr,"[Legacy RMS] root='%s' suite='%s' vendor='%s' version='%s' fallback=%d folders=%u metadata=%u parsed=%u owner=%u vendor=%u version=%u recovered=%u result=%d\n",
+            root,suite,vendor,version,relaxed,dirs_seen,meta_seen,parsed,owners,vendors,versions,recovered,result);
     if(result<0)memset(plan,0,sizeof *plan);return result;
 }
 static int bi_scan(const char *root,const char *dest,const char *suite,
@@ -306,24 +366,9 @@ done:if(f)fclose(f);return ok;
 static int bi_suite_dir(const char *s,char out[BI_PATH])
 {
     static const char alphabet[]="ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
-    const unsigned char *p=(const unsigned char*)s,*b=p;
-    uint32_t hash=0,u,acc=0;unsigned k,n=0,bits=0;int z;
-    while(*p){
-        unsigned c=*p++;
-        if(c<0x80)u=c;
-        else{
-            if(c>=0xc2&&c<=0xdf){u=c&31;k=1;}
-            else if(c>=0xe0&&c<=0xef){u=c&15;k=2;}
-            else if(c>=0xf0&&c<=0xf4){u=c&7;k=3;}
-            else return 0;
-            unsigned width=k;
-            while(k--){if((*p&0xc0)!=0x80)return 0;u=(u<<6)|(*p++&63);}
-            if((width==2&&u<0x800)||(width==3&&u<0x10000)||u>0x10ffff||
-               (u>=0xd800&&u<=0xdfff))return 0;
-        }
-        if(u<=0xffff)hash=hash*31u+u;
-        else{u-=0x10000;hash=hash*31u+0xd800u+(u>>10);hash=hash*31u+0xdc00u+(u&1023);}
-    }
+    const unsigned char *b=(const unsigned char*)s;
+    uint32_t hash,acc=0;unsigned n=0,bits=0;int z;
+    if(!bi_java_hash(s,&hash))return 0;
     z=snprintf(out,BI_PATH,"%08x_",hash);if(z!=9)return 0;n=9;
     while(*b){acc=(acc<<8)|*b++;bits+=8;while(bits>=6){bits-=6;
         if(n+2>=BI_PATH)return 0;out[n++]=alphabet[(acc>>bits)&63];}}

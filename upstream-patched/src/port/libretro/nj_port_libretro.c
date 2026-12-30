@@ -3195,7 +3195,8 @@ static int br_legacy(nj_lr *s,int stage,unsigned *conflicts,unsigned *warning)
     plan=calloc(1,sizeof *plan);if(!plan)return -1;
     rc=bi_discover(root,sd,s->base_dir,names,3,vendor,version,plan);
     if(conflicts)*conflicts=plan->conflicts;
-    if(warning)*warning=(plan->version_mismatch?1u:0u)|(plan->alternate_name?2u:0u)|(plan->legacy_binary?4u:0u);
+    if(warning)*warning=(plan->version_mismatch?1u:0u)|(plan->alternate_name?2u:0u)|
+        (plan->legacy_binary?4u:0u)|(plan->encoding_recovered?8u:0u);
     if(stage&&rc>0&&!bi_stage(s->base_dir,plan))rc=-1;
     free(plan);return rc;
 #else
