@@ -67,6 +67,55 @@ int main(int argc,char **argv){
     }
     closedir(d);assert(found==1);
     assert(bi_join(p,sizeof p,suite,"ABC.1"));f=fopen(p,"rb");assert(f&&fgetc(f)=='a');fclose(f);
+    /* Historical RetroArch directory and alternate manifest names/version:
+     * exact match first, unique owner+vendor fallback only, never merge
+     * candidates from two distinct roots. */
+    {
+        char altroot[BI_PATH],altfolder[BI_PATH],a[BI_PATH],b[BI_PATH],c[BI_PATH];
+        const char *names[]={"Unknown name","Alternate"};
+        assert(bi_join(a,sizeof a,argv[1],"RetroArch")&&!mkdir(a,0700));
+        assert(bi_join(b,sizeof b,a,"saves")&&!mkdir(b,0700));
+        assert(bi_join(c,sizeof c,b,"freej2me")&&!mkdir(c,0700));
+        assert(bi_join(altroot,sizeof altroot,c,"rms")&&!mkdir(altroot,0700));
+        assert(bi_join(altfolder,sizeof altfolder,altroot,"alt")&&!mkdir(altfolder,0700));
+        assert(bi_join(p,sizeof p,altfolder,"S.rms"));
+        meta(p,"Alternate","Vendor","Alt","S","1",2);
+        assert(bi_join(p,sizeof p,altfolder,"S.1"));put(p,"x",1);
+        assert(bi_discover(root,argv[1],dst,names,2,"Vendor","1.0",plan)==1);
+        assert(plan->alternate_name&&!plan->version_mismatch);
+        assert(bi_discover(root,argv[1],dst,names,2,"Vendor","2.0",plan)==1);
+        assert(plan->alternate_name&&plan->version_mismatch);
+        assert(bi_discover(root,argv[1],dst,names,2,"WRONG","2.0",plan)==0);
+        assert(bi_join(a,sizeof a,root,"second")&&!mkdir(a,0700));
+        assert(bi_join(b,sizeof b,a,"S.rms"));meta(b,"Alternate","Vendor","Alt","S","1",2);
+        assert(bi_join(b,sizeof b,a,"S.1"));put(b,"y",1);
+        assert(bi_discover(root,argv[1],dst,names,2,"Vendor","1.0",plan)<0);
+    }
+    /* Pre-JSON formats: exact FreeJ2ME directory identity, preserved sparse
+     * IDs, byte payloads and timestamps, with explicit old-format warning. */
+    {
+        char enc[BI_PATH],folder[BI_PATH],oldfile[BI_PATH];
+        const char *names[]={"Ancient"};
+        assert(bi_suite_dir("A",enc)&&!strcmp(enc,"00000041_QQ"));
+        assert(bi_suite_dir("Ancient",enc));
+        assert(bi_join(folder,sizeof folder,root,enc)&&!mkdir(folder,0700));
+        assert(bi_join(oldfile,sizeof oldfile,folder,"Progress"));
+        f=fopen(oldfile,"wb");assert(f);
+        assert(bi_u2(f,1)&&bi_u2(f,8)&&bi_u2(f,2));
+        assert(bi_u2(f,3)&&fwrite("xyz",1,3,f)==3&&bi_u2(f,0));
+        assert(bi_u8(f,1704067200000ULL)&&bi_u4(f,2)&&bi_u4(f,6)&&!fclose(f));
+        assert(bi_discover(root,NULL,dst,names,1,"Vendor","1.0",plan)==1&&plan->legacy_binary);
+        assert(bi_stage(dst,plan)&&bi_apply(dst)==1);
+        assert(bi_join(p,sizeof p,dst,"Progress.rms"));
+        f=fopen(p,"rb");assert(f);tag(f,"NJRS");
+        assert(get2(f)==1&&get2(f)==0&&get2(f)==8&&get2(f)==2);
+        assert(get2(f)==2&&get2(f)==3&&fgetc(f)=='x'&&fgetc(f)=='y'&&fgetc(f)=='z');
+        assert(get2(f)==6&&get2(f)==0);tag(f,"NJMT");assert(get4(f)==1);
+        {uint64_t hi=get4(f);assert((hi<<32| get4(f))==1704067200000ULL);}
+        assert(fgetc(f)==EOF&&!fclose(f)&&bi_kind(oldfile)==1);
+        assert(bi_join(p,sizeof p,folder,"corrupt"));put(p,"bad",3);
+        assert(bi_discover(root,NULL,dst,names,1,"Vendor","1.0",plan)<0);
+    }
     /* Ambiguous flattened store names must never overwrite each other. */
     assert(bi_join(p,sizeof p,suite,"DUP.rms"));meta(p,"游戏","Vendor","A_进度","DUP","",1);
     assert(bi_scan(root,dst,"游戏","Vendor","1.0",plan)<0);

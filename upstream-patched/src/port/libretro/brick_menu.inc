@@ -1,4 +1,4 @@
-/* BRICK-PRO-NANO-J2ME 0.1.3, MIT. Included by the software libretro port. */
+/* BRICK-PRO-NANO-J2ME 0.1.4, MIT. Included by the software libretro port. */
 #include <errno.h>
 #include <sys/stat.h>
 #include <time.h>
@@ -55,7 +55,7 @@ static struct {
     int selected, count, history_stage, history;
     int confirm, confirm_yes, thumb_w, thumb_h;
     int import_count;
-    unsigned import_conflicts;
+    unsigned import_conflicts, import_warning;
     br_slot_meta slots[BR_SLOT_COUNT];
     uint32_t thumb[BR_TH_W*BR_TH_H];
     uint16_t prev;
@@ -390,7 +390,7 @@ static void br_draw(nj_lr *s){
     br_rect(s,0,0,BR_W,BR_H,0x101923);
     br_rect(s,0,0,BR_W,36,0x203340);
     br_text(s,12,7,br.page==BR_HOME?"暂停菜单":br.page==BR_EDITOR?"数值修改器":br.page==BR_RESULTS?"搜索结果":"数值输入",0xffffff);
-    br_right(s,468,7,"0.1.3",0xaecbd1);
+    br_right(s,468,7,"0.1.4",0xaecbd1);
     if(br.page==BR_HOME){
         br_panel(s,43,162,"游戏控制");
         snprintf(line,sizeof line,"< 槽位 %d >",br.slot);
@@ -438,10 +438,10 @@ static void br_draw(nj_lr *s){
     if(br.confirm==2){
         br_rect(s,35,88,410,188,0x47616c);
         br_rect(s,38,91,404,182,0x172630);
-        br_center(s,38,404,104,"导入旧版游戏存档？",0xffffff);
+        br_center(s,38,404,104,br.import_warning&4?"旧格式，核对后导入？":br.import_warning&1?"版本不同，仍导入？":br.import_warning&2?"名称不同，仍导入？":"导入旧版游戏存档？",0xffffff);
         snprintf(line,sizeof line,"匹配 %d 个记录库，覆盖 %u 个",br.import_count,br.import_conflicts);
         br_center(s,38,404,136,line,0xf4d58b);
-        br_center(s,38,404,161,"备份原存档，重进游戏生效",0xccebee);
+        br_center(s,38,404,161,br.import_warning?"请核对同一游戏，重进生效":"备份原存档，重进游戏生效",0xccebee);
         br_button(s,58,206,174,"是",br.confirm_yes,1);
         br_button(s,248,206,174,"否",!br.confirm_yes,0);
         br_center(s,38,404,244,"A 确认  B 取消",0xaecbd1);
@@ -506,7 +506,7 @@ static int br_frame(nj_lr *s){
             int action=br.confirm;
             br.confirm=0;
             if(br.confirm_yes&&action==2){
-                unsigned conflicts=0;int rc=br_legacy(s,1,&conflicts);
+                unsigned conflicts=0,warning=0;int rc=br_legacy(s,1,&conflicts,&warning);
                 br_notice(rc>0?"导入已准备，请退出并重新进入":rc==-2?"已有待导入存档，请重新进入":"导入失败，原存档未改变");
             }else if(br.confirm_yes)br_state(s,0);else br_notice("已取消");
         }
@@ -533,9 +533,9 @@ static int br_frame(nj_lr *s){
         case 4:br_close(s);return 1;
         case 5:br_close(s);if(s->environ_cb)s->environ_cb(RETRO_ENVIRONMENT_SHUTDOWN,NULL);return 1;
         case 6:
-            br.import_count=br_legacy(s,0,&br.import_conflicts);
+            br.import_count=br_legacy(s,0,&br.import_conflicts,&br.import_warning);
             if(br.import_count>0){br.confirm=2;br.confirm_yes=0;}
-            else br_notice(br.import_count==-2?"已有待导入存档，请重新进入":br.import_count<0?"旧版存档冲突或无法识别":"未找到本游戏的旧版存档");
+            else br_notice(br.import_count==-2?"已有待导入存档，请重新进入":br.import_count<0?"旧版存档冲突，查看日志":"未匹配旧存档，查看日志");
             break;
         }
     }else if(br.page==BR_EDITOR){
@@ -568,4 +568,3 @@ static int br_frame(nj_lr *s){
     }
     br_draw(s);return 1;
 }
-

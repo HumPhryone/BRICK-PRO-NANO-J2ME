@@ -44,7 +44,7 @@ static int bi_leaf(const char *s)
 static int bi_rms_name(const char *s)
 {
     size_t n = strlen(s);
-    return n > 4 && !strcmp(s+n-4, ".rms");
+    return n > 4 && !strcasecmp(s+n-4, ".rms");
 }
 typedef struct {
     char owner[BI_NAME], vendor[BI_NAME], version[BI_NAME];
@@ -56,10 +56,14 @@ typedef struct {
 } bi_meta;
 typedef struct {
     char source[BI_PATH], target[BI_NAME];
+    int old_binary;
 } bi_item;
 typedef struct {
     bi_item item[BI_MAX_STORES];
     unsigned count, conflicts;
+    int version_mismatch;
+    int alternate_name, legacy_binary;
+    char source_version[BI_NAME];
 } bi_plan;
 
 static void bi_meta_free(bi_meta *m) { free(m->ids); m->ids = NULL; }
@@ -122,10 +126,12 @@ static int bi_meta_read(const char *path, bi_meta *m)
     buf=malloc((size_t)size+1); if(!buf || fread(buf,1,(size_t)size,f)!=(size_t)size) goto done;
     if(memchr(buf,0,(size_t)size)) goto done;
     buf[size]=0;
-    if (*bi_ws(buf)!='{') goto done;
+    line=buf;
+    if(size>=3&&(unsigned char)buf[0]==0xef&&(unsigned char)buf[1]==0xbb&&(unsigned char)buf[2]==0xbf)line+=3;
+    if (*bi_ws(line)!='{') goto done;
     {char *tail=buf+size;while(tail>buf&&(tail[-1]==' '||tail[-1]=='\n'||tail[-1]=='\r'||tail[-1]=='\t'))--tail;
      if(tail==buf||tail[-1]!='}')goto done;}
-    for(line=buf;line && *line;line=e) {
+    for(;line;line=e) {
         const char *p,*val,*end; unsigned bit=0; char key[48],*dst=NULL; uint64_t x;
         size_t n; e=strchr(line,'\n'); if(e)*e++=0;
         p=bi_ws(line); if(*p!='"')continue;
@@ -142,7 +148,12 @@ static int bi_meta_read(const char *path, bi_meta *m)
         else if(!strcmp(key,"lastModified"))bit=BI_MOD;
         else continue;
         if(m->seen&bit)goto done;
-        if(dst){if(!bi_string(val,dst,BI_NAME))goto done;}
+        if(dst){
+            const char *v=bi_ws(val);
+            if((bit==BI_VERSION||bit==BI_VENDOR)&&!strncmp(v,"null",4)&&
+               (!*bi_ws(v+4)||*bi_ws(v+4)==','))strcpy(dst,"null");
+            else if(!bi_string(val,dst,BI_NAME))goto done;
+        }
         else if(bit==BI_IDS){if(!bi_ids(val,m))goto done;}
         else {
             if(!bi_number(val,&x,&end)||(*end&&*end!=','))goto done;
@@ -151,6 +162,10 @@ static int bi_meta_read(const char *path, bi_meta *m)
         }
         m->seen|=bit;
     }
+    /* Some older metadata writers omit the version or timestamp. Identity
+     * still requires owner+vendor; missing version is an explicit fallback. */
+    if(!(m->seen&BI_VERSION)){strcpy(m->version,"null");m->seen|=BI_VERSION;}
+    if(!(m->seen&BI_MOD)){struct stat st;if(!stat(path,&st)&&st.st_mtime>0)m->modified=(uint64_t)st.st_mtime*1000u;m->seen|=BI_MOD;}
     if(m->seen!=BI_ALL||!bi_leaf(m->base)||!*m->name)goto done;
     for(i=0;i<m->count;i++)if(m->ids[i]>=m->next)goto done;
     ok=1;
@@ -171,32 +186,49 @@ static int bi_target(const char *name,char out[BI_NAME])
     memcpy(out+n,".rms",5);
     return bi_leaf(out);
 }
-static int bi_matches(const bi_meta *m,const char *suite,const char *vendor,const char *version)
+static int bi_matches(const bi_meta *m,const char *suite,const char *vendor,const char *version,int relaxed)
 {
-    return !strcmp(m->owner,suite)&&!strcmp(m->vendor,vendor)&&!strcmp(m->version,version);
+    return !strcmp(m->owner,suite)&&!strcmp(m->vendor,vendor)&&
+           (relaxed||!strcmp(m->version,version));
 }
 /* Scan the exact FreeJ2ME RMS root. We require owner + vendor + version,
  * and refuse duplicates or a mixture of stores from different suites.
  * No filename-only guessing: old RMS metadata has no JAR hash. */
-static int bi_scan(const char *root,const char *dest,const char *suite,
-                   const char *vendor,const char *version,bi_plan *plan)
+static int bi_scan_mode(const char *root,const char *dest,const char *suite,
+                   const char *vendor,const char *version,bi_plan *plan,int relaxed)
 {
     DIR *dirs,*files; struct dirent *d,*f; char folder[BI_PATH],path[BI_PATH],out[BI_PATH];
-    unsigned selected=0; int result=0;
+    unsigned selected=0,dirs_seen=0,meta_seen=0,parsed=0,owners=0,vendors=0,versions=0; int result=0;
     memset(plan,0,sizeof *plan);
-    if(!root||bi_kind(root)!=2||!(dirs=opendir(root)))return 0;
+    if(!root||bi_kind(root)!=2||!(dirs=opendir(root))){
+        fprintf(stderr,"[Legacy RMS] not accessible: %s\n",root?root:"(null)");
+        return 0;
+    }
     while((d=readdir(dirs))) {
         unsigned start=plan->count; int bad=0,matched=0;
         if(!bi_leaf(d->d_name)||!bi_join(folder,sizeof folder,root,d->d_name)||
            bi_kind(folder)!=2||!(files=opendir(folder)))continue;
+        dirs_seen++;
         while((f=readdir(files))) {
             bi_meta m; unsigned i; char target[BI_NAME];
             if(!bi_rms_name(f->d_name))continue;
+            meta_seen++;
             if(!bi_leaf(f->d_name)||!bi_join(path,sizeof path,folder,f->d_name)||
                !bi_meta_read(path,&m)){bad=1;continue;}
-            if(!bi_matches(&m,suite,vendor,version)){bad=1;bi_meta_free(&m);continue;}
+            parsed++;
+            if(!strcmp(m.owner,suite)){
+                owners++;
+                if(!strcmp(m.vendor,vendor)){vendors++;if(!strcmp(m.version,version))versions++;}
+                fprintf(stderr,"[Legacy RMS] owner match: %s, vendor='%s', version='%s'\n",path,m.vendor,m.version);
+            }
+            /* Stores from another game/version sharing the FreeJ2ME folder
+             * do not poison the exact match; never copy them. */
+            if(!bi_matches(&m,suite,vendor,version,relaxed)){bi_meta_free(&m);continue;}
             matched=1;
-            if(strlen(m.base)+4!=strlen(f->d_name)||strncmp(m.base,f->d_name,strlen(m.base))||
+            if(!plan->source_version[0])snprintf(plan->source_version,sizeof plan->source_version,"%s",m.version);
+            else if(strcmp(plan->source_version,m.version)){bad=1;bi_meta_free(&m);continue;}
+            if(strcmp(m.version,version))plan->version_mismatch=1;
+            if(strlen(m.base)+4!=strlen(f->d_name)||strncasecmp(m.base,f->d_name,strlen(m.base))||
                !bi_target(m.name,target)||plan->count>=BI_MAX_STORES){bad=1;bi_meta_free(&m);continue;}
             for(i=start;i<plan->count;i++)if(!strcasecmp(target,plan->item[i].target))break;
             if(i!=plan->count){bad=1;bi_meta_free(&m);continue;}
@@ -213,11 +245,221 @@ static int bi_scan(const char *root,const char *dest,const char *suite,
         if(k==1)plan->conflicts++;
     }
     result=(int)plan->count;
-done:closedir(dirs);if(result<0)memset(plan,0,sizeof *plan);return result;
+done:
+    closedir(dirs);
+    fprintf(stderr,"[Legacy RMS] root='%s' suite='%s' vendor='%s' version='%s' fallback=%d folders=%u metadata=%u parsed=%u owner=%u vendor=%u version=%u result=%d\n",
+            root,suite,vendor,version,relaxed,dirs_seen,meta_seen,parsed,owners,vendors,versions,result);
+    if(result<0)memset(plan,0,sizeof *plan);return result;
+}
+static int bi_scan(const char *root,const char *dest,const char *suite,
+                   const char *vendor,const char *version,bi_plan *plan)
+{
+    return bi_scan_mode(root,dest,suite,vendor,version,plan,0);
+}
+/* Older FreeJ2ME stores have no JSON header or owner identity. They are
+ * safe to offer only from an exactly-derived suite directory, never from
+ * a fuzzy search of file names. The second confirmation is mandatory. */
+typedef struct {
+    uint16_t count,next,ids[4096],lens[4096];
+    long offs[4096];
+    uint64_t modified;
+} bi_old;
+static int bi_old_read(FILE *f,unsigned n,uint64_t *v){
+    int c;*v=0;while(n--){if((c=fgetc(f))==EOF)return 0;*v=(*v<<8)|(unsigned)c;}return 1;
+}
+static int bi_old_probe(const char *path,bi_old *o)
+{
+    FILE *f=NULL;long size,pos,tail;uint64_t x;unsigned i,j;int ok=0;
+    struct stat st;
+    memset(o,0,sizeof *o);
+    if(bi_kind(path)!=1||stat(path,&st)||st.st_size<6||st.st_size>BI_MAX_TOTAL||
+       !(f=fopen(path,"rb")))goto done;
+    size=(long)st.st_size;
+    if(!bi_old_read(f,2,&x)||!bi_old_read(f,2,&x)||!x||x>=65535u)goto done;
+    o->next=(uint16_t)x;
+    if(!bi_old_read(f,2,&x)||x>4096u)goto done;o->count=(uint16_t)x;
+    for(i=0;i<o->count;i++){
+        if(!bi_old_read(f,2,&x))goto done;o->lens[i]=(uint16_t)x;
+        pos=ftell(f);if(pos<0||pos>size||x>(uint64_t)(size-pos))goto done;
+        o->offs[i]=pos;
+        if(fseek(f,(long)x,SEEK_CUR))goto done;
+    }
+    pos=ftell(f);if(pos<0||pos>size)goto done;tail=size-pos;
+    /* Source implements: version, nextId, count, lengths+payloads, optional
+     * timestamp and optional 32-bit record IDs. Reject partial trailers. */
+    if(tail!=0&&tail!=8&&tail!=8L+4L*o->count)goto done;
+    o->modified=st.st_mtime>0?(uint64_t)st.st_mtime*1000u:0;
+    if(tail>=8){if(!bi_old_read(f,8,&x)||x>INT64_MAX)goto done;o->modified=x;}
+    for(i=0;i<o->count;i++){
+        if(tail>8){if(!bi_old_read(f,4,&x))goto done;}
+        else x=i+1;
+        if(!x||x>=o->next)goto done;
+        for(j=0;j<i;j++)if(o->ids[j]==x)goto done;
+        o->ids[i]=(uint16_t)x;
+    }
+    ok=(fgetc(f)==EOF&&!ferror(f));
+done:if(f)fclose(f);return ok;
+}
+/* Implement Java String.hashCode() over UTF-16 code units, then FreeJ2ME's
+ * URL-safe base64 UTF-8 directory suffix. Invalid UTF-8 cannot establish a
+ * safe legacy identity, so refuse that form rather than guessing. */
+static int bi_suite_dir(const char *s,char out[BI_PATH])
+{
+    static const char alphabet[]="ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
+    const unsigned char *p=(const unsigned char*)s,*b=p;
+    uint32_t hash=0,u,acc=0;unsigned k,n=0,bits=0;int z;
+    while(*p){
+        unsigned c=*p++;
+        if(c<0x80)u=c;
+        else{
+            if(c>=0xc2&&c<=0xdf){u=c&31;k=1;}
+            else if(c>=0xe0&&c<=0xef){u=c&15;k=2;}
+            else if(c>=0xf0&&c<=0xf4){u=c&7;k=3;}
+            else return 0;
+            unsigned width=k;
+            while(k--){if((*p&0xc0)!=0x80)return 0;u=(u<<6)|(*p++&63);}
+            if((width==2&&u<0x800)||(width==3&&u<0x10000)||u>0x10ffff||
+               (u>=0xd800&&u<=0xdfff))return 0;
+        }
+        if(u<=0xffff)hash=hash*31u+u;
+        else{u-=0x10000;hash=hash*31u+0xd800u+(u>>10);hash=hash*31u+0xdc00u+(u&1023);}
+    }
+    z=snprintf(out,BI_PATH,"%08x_",hash);if(z!=9)return 0;n=9;
+    while(*b){acc=(acc<<8)|*b++;bits+=8;while(bits>=6){bits-=6;
+        if(n+2>=BI_PATH)return 0;out[n++]=alphabet[(acc>>bits)&63];}}
+    if(bits){if(n+2>=BI_PATH)return 0;out[n++]=alphabet[(acc<<(6-bits))&63];}
+    out[n]=0;return 1;
+}
+static int bi_scan_binary_dir(const char *folder,const char *dest,bi_plan *p)
+{
+    DIR *d;struct dirent *e;char path[BI_PATH],target[BI_NAME],out[BI_PATH];
+    bi_old *old=NULL;unsigned i;int result=0,invalid=0;
+    if(bi_kind(folder)!=2||!(d=opendir(folder)))return 0;
+    memset(p,0,sizeof *p);
+    old=calloc(1,sizeof *old);if(!old){closedir(d);return -1;}
+    while((e=readdir(d))){
+        if(!bi_leaf(e->d_name)||e->d_name[0]=='.')continue;
+        /* JSON stores/record sidecars must use the normal parser. */
+        if(bi_rms_name(e->d_name)){result=0;goto done;}
+        if(!bi_join(path,sizeof path,folder,e->d_name)||bi_kind(path)!=1)continue;
+        if(!bi_old_probe(path,old)||!bi_target(e->d_name,target)||
+           p->count>=BI_MAX_STORES){invalid=1;continue;}
+        for(i=0;i<p->count;i++)if(!strcasecmp(p->item[i].target,target))break;
+        if(i<p->count){invalid=1;continue;}
+        strcpy(p->item[p->count].source,path);
+        strcpy(p->item[p->count].target,target);p->item[p->count++].old_binary=1;
+    }
+    if(p->count&&invalid){result=-1;goto done;}
+    for(i=0;i<p->count;i++){
+        int k;if(!bi_join(out,sizeof out,dest,p->item[i].target)||strlen(out)>=320||
+                 (k=bi_kind(out))<0||k==2){result=-1;goto done;}
+        if(k==1)p->conflicts++;
+    }
+    if(p->count){p->legacy_binary=1;result=(int)p->count;}
+done:
+    closedir(d);free(old);
+    if(result<=0)memset(p,0,sizeof *p);
+    if(result)fprintf(stderr,"[Legacy RMS] binary suite '%s': %d\n",folder,result);
+    return result;
+}
+static int bi_scan_binary_root(const char *root,const char *dest,const char *suite,bi_plan *out)
+{
+    char encoded[BI_PATH],clean[BI_NAME],folder[BI_PATH];unsigned i;
+    bi_plan *p=calloc(1,sizeof *p);int rc=0,r;
+    if(!p)return -1;
+    memset(out,0,sizeof *out);
+    if(bi_suite_dir(suite,encoded)&&bi_join(folder,sizeof folder,root,encoded)){
+        r=bi_scan_binary_dir(folder,dest,p);if(r<0){rc=-1;goto done;}if(r){*out=*p;rc=r;}
+    }
+    if(strlen(suite)>=sizeof clean)goto done;
+    strcpy(clean,suite);
+    for(i=0;clean[i];i++)if(strchr("\\/:*?\"<>|",clean[i]))clean[i]='_';
+    if(bi_leaf(clean)&&bi_join(folder,sizeof folder,root,clean)){
+        r=bi_scan_binary_dir(folder,dest,p);
+        if(r<0||(r&&rc)){rc=-1;goto done;}
+        if(r){*out=*p;rc=r;}
+    }
+done:free(p);if(rc<0)memset(out,0,sizeof *out);return rc;
+}
+/* Prefer an exact version across all established locations. Only if none
+ * exist, permit a single owner+vendor match with a version warning. Never
+ * silently choose between two old saves (including different locations). */
+static int bi_discover(const char *primary,const char *sd,const char *dest,
+                       const char *const *suites,unsigned ns,
+                       const char *vendor,const char *version,bi_plan *out)
+{
+    static const char *const relatives[]={
+        "Apps/J2ME-Value-Editor/saves/freej2me/rms",
+        "Apps/J2ME-Value-Editor/saves/rms",
+        "Apps/J2ME-Value-Editor/system/freej2me/rms",
+        "RetroArch/saves/freej2me/rms",
+        "RetroArch/.retroarch/saves/freej2me/rms",
+        "RetroArch/system/freej2me/rms",
+        "RetroArch/.retroarch/system/freej2me/rms",
+        "Emus/JAVA/saves/freej2me/rms",
+        "Saves/freej2me/rms",
+        "Saves/JAVA/freej2me/rms"
+    };
+    bi_plan *candidate=calloc(1,sizeof *candidate);
+    int result=0;unsigned pass,r,i,j;char path[BI_PATH];const char *root;
+    memset(out,0,sizeof *out);
+    if(!candidate)return -1;
+    for(pass=0;pass<3;pass++){
+        for(r=0;r<=sizeof relatives/sizeof relatives[0];r++){
+            if(!r){if(!primary||!*primary)continue;root=primary;}
+            else{
+                if(!sd||!*sd||!bi_join(path,sizeof path,sd,relatives[r-1]))continue;
+                root=path;
+                if(primary&&!strcmp(primary,root))continue;
+            }
+            if(bi_kind(root)!=2)continue;
+            for(i=0;i<ns;i++){
+                if(!suites[i]||!*suites[i])continue;
+                for(j=0;j<i;j++)if(suites[j]&&!strcmp(suites[i],suites[j]))break;
+                if(j<i)continue;
+                result=pass==2?bi_scan_binary_root(root,dest,suites[i],candidate):
+                    bi_scan_mode(root,dest,suites[i],vendor,version,candidate,(int)pass);
+                if(result<0)goto fail;
+                if(result>0){
+                    if(out->count){
+                        fprintf(stderr,"[Legacy RMS] ambiguous match in multiple directories/identities; refusing automatic selection\n");
+                        result=-1;goto fail;
+                    }
+                    *out=*candidate;
+                    out->alternate_name=i!=0;
+                }
+            }
+        }
+        if(out->count){result=(int)out->count;goto done;}
+    }
+    result=0;
+    fprintf(stderr,"[Legacy RMS] no matching store in any known legacy directory\n");
+    goto done;
+fail: memset(out,0,sizeof *out);
+done: free(candidate);return result;
 }
 static int bi_u2(FILE *f,unsigned v){unsigned char b[]={v>>8,v};return fwrite(b,1,2,f)==2;}
 static int bi_u4(FILE *f,uint32_t v){return bi_u2(f,v>>16)&&bi_u2(f,v);}
 static int bi_u8(FILE *f,uint64_t v){return bi_u4(f,(uint32_t)(v>>32))&&bi_u4(f,(uint32_t)v);}
+static int bi_convert_old(const char *src,const char *dst)
+{
+    bi_old *o=calloc(1,sizeof *o);FILE *in=NULL,*out=NULL;unsigned i,remain,n;
+    unsigned char bytes[4096];int ok=0;
+    if(!o||!bi_old_probe(src,o)||bi_kind(dst)!=0||!(in=fopen(src,"rb"))||
+       !(out=fopen(dst,"wb")))goto done;
+    if(fwrite("NJRS",1,4,out)!=4||!bi_u2(out,1)||!bi_u2(out,0)||
+       !bi_u2(out,o->next)||!bi_u2(out,o->count))goto done;
+    for(i=0;i<o->count;i++){
+        if(!bi_u2(out,o->ids[i])||!bi_u2(out,o->lens[i])||fseek(in,o->offs[i],SEEK_SET))goto done;
+        remain=o->lens[i];
+        while(remain){n=remain>sizeof bytes?sizeof bytes:remain;
+            if(fread(bytes,1,n,in)!=n||fwrite(bytes,1,n,out)!=n)goto done;remain-=n;}
+    }
+    if(fwrite("NJMT",1,4,out)!=4||!bi_u4(out,1)||!bi_u8(out,o->modified)||
+       fflush(out)||fsync(fileno(out)))goto done;
+    ok=1;
+done:if(in)fclose(in);if(out&&fclose(out))ok=0;if(!ok&&out)remove(dst);free(o);return ok;
+}
 static int bi_data_path(const char *meta,unsigned id,char *out,size_t cap)
 {
     size_t n=strlen(meta);int k;
@@ -270,7 +512,8 @@ static int bi_stage(const char *dest,const bi_plan *p)
        !bi_join(pending,sizeof pending,dest,BI_PENDING)||bi_kind(pending)!=0||
        bi_kind(temp)!=0||mkdir(temp,0700))return 0;
     for(;i<p->count;i++){
-        if(!bi_join(out,sizeof out,temp,p->item[i].target)||!bi_convert(p->item[i].source,out))goto done;
+        if(!bi_join(out,sizeof out,temp,p->item[i].target)||
+           !(p->item[i].old_binary?bi_convert_old(p->item[i].source,out):bi_convert(p->item[i].source,out)))goto done;
     }
     if(bi_kind(pending)==0&&rename(temp,pending)==0)return 1;
 done:

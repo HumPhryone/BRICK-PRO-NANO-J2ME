@@ -1,4 +1,4 @@
-# BRICK-PRO-NANO-J2ME v0.1.3 — AI 开发交接
+# BRICK-PRO-NANO-J2ME v0.1.4 — AI 开发交接
 
 ## 版本与运行边界
 
@@ -13,7 +13,7 @@
 | --- | --- |
 | `upstream-patched/src/port/libretro/brick_menu.inc` | 实际编译的 L2+R2 菜单、存读档、倍速、数值搜索/筛选/写入/记录 |
 | `upstream-patched/src/port/libretro/brick_font.h` | 实际编译的中文 UI 字形 |
-| `upstream-patched/src/port/libretro/brick_rms_import.inc` | FreeJ2ME v0.5.1 RMS 转换、校验、暂存与下次启动备份应用 |
+| `upstream-patched/src/port/libretro/brick_rms_import.inc` | FreeJ2ME JSON 及早期二进制 RMS 检测、转换、校验、暂存与下次启动备份应用 |
 | `upstream-patched/src/port/libretro/nj_port_libretro.c` | Libretro 集成与生命周期 |
 | `upstream-patched/src/` | 已适配的完整 C 虚拟机、时钟、状态保存等实现 |
 | `nano-v0.1/tf-overlay/Emus/JAVA_NANO/launch.sh` | 原厂入口、ROM hash、独立配置和日志 |
@@ -35,6 +35,7 @@ test_dir=$(mktemp -d)
 /tmp/br-menu-test "$test_dir"
 gcc -std=c99 nano-v0.1/adapter/test_rms_import.c -o /tmp/br-rms-test
 /tmp/br-rms-test "$(mktemp -d)"
+bash nano-v0.1/adapter/test_launch.sh
 (cd upstream-patched && NJ_ZIG_GLIBC=2.17 bash tools/build_libretro_cores.sh linux-aarch64 --jobs 4)
 python3 nano-v0.1/build_package.py upstream-patched
 ```
@@ -48,4 +49,3 @@ GitHub Actions 使用相同流程直接编译当前 main 源码。构建后用 `
 新增槽位预览不改变 `slot-N.njs` 格式：读取 v2 NJLR header、校验边界与 JAR CRC，直接从原存档保存的 front framebuffer 缩小绘制，时间来自文件 mtime。已有槽位需要确认覆盖，默认是，A 按键边沿保证必须松开再按。缩略图只在菜单打开、切换槽位或保存完成时读取。真实读档仍由 VM loader 完整验证 CRC 和兼容性。
 
 字形生成脚本读取实际编译的 brick_menu.inc，写回同目录 brick_font.h；CI 使用 FreeJ2ME 仓库固定 commit 的 Noto Sans SC 文件并校验 SHA-256。参考 adapter 下的旧菜单与旧字体不是正式编译来源。
-
